@@ -80,7 +80,7 @@ Currently supported variables:
 
 - **Privacy**: All LLM processing is handled locally.
 - **Database**: Uses SQLite (`data/diligence.db`) for simplicity and portability - change after? 
-- **Storage**: The `data/uploads` directory contains fake/sample data for development.
+- **Storage**: The `data/uploads` directory contains fake/sample data for development. -- Have uploaded docs here: https://drive.google.com/drive/folders/1OSQZ9RLVYu-J_eMx6D0bszAKp9QRHmps?usp=sharing 
 
 ## Next Steps
 
