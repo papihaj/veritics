@@ -5,3 +5,4 @@ data/*.db
 node_modules/
 .vscode/
 .idea/
+.env
