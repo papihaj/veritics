@@ -1,12 +1,21 @@
-from fastapi import FastAPI, UploadFile, HTTPException
+from fastapi import FastAPI, UploadFile, HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from supabase import create_client, Client
 import boto3
 import os
 from dotenv import load_dotenv
 from pathlib import Path
+from huggingface_hub import InferenceClient
 
+
+
+
+#Path Loading
 env_path = Path(__file__).parent.parent.parent / ".env"
 load_dotenv(env_path)
 
+
+#Setup for S3
 s3_client = boto3.client(
     "s3",
     aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
@@ -17,7 +26,33 @@ s3_client = boto3.client(
 BUCKET_NAME = os.getenv("AWS_BUCKET_NAME")
 
 
+# Supabase client
+supabase: Client = create_client(
+    os.getenv("SUPABASE_URL"),
+    os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+)
+
+# Auth scheme - expects "Bearer <token>" in header
+security = HTTPBearer()
+
+
+# Setup for Hugging Face
+hf_client = InferenceClient(
+    token=os.getenv("HUGGINGFACE_API_TOKEN")
+)
+
+
 app = FastAPI(title="Diligence Blank API")
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """Validate the JWT token and return user info."""
+    try:
+        token = credentials.credentials
+        user_response = supabase.auth.get_user(token)
+        return user_response.user
+    except Exception as e:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
 
 @app.get("/")
 async def root():
@@ -30,19 +65,41 @@ async def health():
     """Health status endpoint."""
     return {"status": "ok"}
 
-
+#TODO: Figure out types of docs permissable, formats to further enhance the uploads, is connected to users 
 @app.post("/upload")
-async def upload_file(file: UploadFile):
-    """Upload a document to S3."""
+async def upload_file(file: UploadFile, user = Depends(get_current_user)):
+    """Upload a document to S3 and track in database."""
     
     # Read the file content
     file_content = await file.read()
     
+    # Create a unique S3 key to avoid overwrites
+    s3_key = f"{user.id}/{file.filename}"
+    
     # Upload to S3
     s3_client.put_object(
         Bucket=BUCKET_NAME,
-        Key=file.filename,  # This becomes the file name in S3
+        Key=s3_key,
         Body=file_content,
     )
     
-    return {"filename": file.filename, "status": "uploaded"}
+    # Track in Supabase
+    supabase.table("files").insert({
+        "user_id": user.id,
+        "filename": file.filename,
+        "s3_key": s3_key,
+    }).execute()
+    
+    return {
+        "filename": file.filename,
+        "status": "uploaded",
+        "s3_key": s3_key
+    }
+
+@app.get("/files")
+async def list_files(user = Depends(get_current_user)):
+    """List all files accessible to the current user (their own + team files)."""
+    
+    response = supabase.table("files").select("*").eq("user_id", user.id).execute()
+    
+    return {"files": response.data}
