@@ -6,9 +6,12 @@ import os
 from dotenv import load_dotenv
 from pathlib import Path
 from huggingface_hub import InferenceClient
+from pydantic import BaseModel
 
 
-
+class AuthRequest(BaseModel):
+    email: str
+    password: str
 
 #Path Loading
 env_path = Path(__file__).parent.parent.parent / ".env"
@@ -54,6 +57,36 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
+@app.post("/signup")
+async def signup(request: AuthRequest):
+    """Create a new user account."""
+    try:
+        response = supabase.auth.sign_up({
+            "email": request.email,
+            "password": request.password
+        })
+        return {"message": "User created", "user_id": response.user.id}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/login")
+async def login(request: AuthRequest):
+    """Login and get access token."""
+    try:
+        response = supabase.auth.sign_in_with_password({
+            "email": request.email,
+            "password": request.password
+        })
+        return {
+            "access_token": response.session.access_token,
+            "token_type": "bearer"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+
+        
 @app.get("/")
 async def root():
     """Root endpoint."""
