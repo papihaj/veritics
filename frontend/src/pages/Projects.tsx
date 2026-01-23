@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 
 export default function Projects() {
   // TODO: Replace with API call to fetch real projects
-  const projects: any[] = [];
+  const projects: unknown[] = [];
 
   return (
     <div className="min-h-screen bg-vignette">

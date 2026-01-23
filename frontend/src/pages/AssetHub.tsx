@@ -8,7 +8,7 @@ export default function AssetHub() {
   const navigate = useNavigate();
 
   // TODO: Replace with API call to fetch real asset sections
-  const sections: any[] = [];
+  const sections: unknown[] = [];
 
   return (
     <AppLayout projectName="Asset Hub">
