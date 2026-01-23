@@ -63,7 +63,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         token = credentials.credentials
         user_response = supabase.auth.get_user(token)
         return user_response.user
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
@@ -92,7 +92,7 @@ async def login(request: AuthRequest):
             "access_token": response.session.access_token,
             "token_type": "bearer"
         }
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
 
