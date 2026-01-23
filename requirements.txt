@@ -1,6 +1,5 @@
 fastapi==0.109.0
 uvicorn==0.27.0
-python-multipart==0.0.6
 chromadb==0.4.22
 numpy>=1.26.4
 scipy>=1.13.0
@@ -8,11 +7,15 @@ pandas>=2.2.2
 python-docx>=1.0.0
 openpyxl>=3.0.0
 pydantic>=2.9.0
-sqlalchemy>=2.0.0
 pytest>=8.0.0
 requests>=2.32.2
-pymupdf>=1.26.7
 docling>=2.68.0
 langchain>=0.1.0
 langchain-text-splitters>=0.0.1
 tiktoken>=0.5.0
+sqlalchemy==2.0.25
+boto3
+python-multipart
+python-dotenv
+huggingface-hub
+supabase
