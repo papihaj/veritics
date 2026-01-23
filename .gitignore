@@ -18,3 +18,10 @@ dist/
 # IDE
 .vscode/
 .idea/
+.idea/
+venv/
+.venv/
+data/uploads/
+*.sqlite
+*.db
+.env
