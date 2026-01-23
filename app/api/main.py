@@ -142,7 +142,103 @@ async def upload_file(file: UploadFile, user = Depends(get_current_user)):
 @app.get("/files")
 async def list_files(user = Depends(get_current_user)):
     """List all files accessible to the current user (their own + team files)."""
-    
+
     response = supabase.table("files").select("*").eq("user_id", user.id).execute()
-    
+
     return {"files": response.data}
+
+
+# ============================================
+# DILIGENCE DATA ENDPOINTS (Placeholder)
+# ============================================
+
+@app.get("/projects")
+async def get_projects(user = Depends(get_current_user)):
+    """Get all projects for the current user."""
+    # TODO: Implement project fetching from database
+    return {"projects": []}
+
+
+@app.get("/projects/{project_id}")
+async def get_project(project_id: str, user = Depends(get_current_user)):
+    """Get a specific project by ID."""
+    # TODO: Implement single project fetching
+    return {"project": None}
+
+
+@app.get("/projects/{project_id}/key_findings")
+async def get_key_findings(project_id: str, user = Depends(get_current_user)):
+    """Get key findings/insights for a project."""
+    # TODO: Implement key findings extraction from documents
+    return {"key_findings": []}
+
+
+@app.get("/projects/{project_id}/risks")
+async def get_risks(project_id: str, user = Depends(get_current_user)):
+    """Get risk analysis for a project."""
+    # TODO: Implement risk analysis from documents
+    return {"risks": []}
+
+
+@app.get("/projects/{project_id}/molecule")
+async def get_molecule_data(project_id: str, user = Depends(get_current_user)):
+    """Get molecule/drug data for a project."""
+    # TODO: Implement molecule data extraction
+    return {"molecule": None}
+
+
+@app.get("/projects/{project_id}/clinical_highlights")
+async def get_clinical_highlights(project_id: str, user = Depends(get_current_user)):
+    """Get clinical trial highlights for a project."""
+    # TODO: Implement clinical data extraction
+    return {"clinical_highlights": []}
+
+
+@app.get("/projects/{project_id}/strategic_highlights")
+async def get_strategic_highlights(project_id: str, user = Depends(get_current_user)):
+    """Get strategic highlights for a project."""
+    # TODO: Implement strategic analysis
+    return {"strategic_highlights": []}
+
+
+@app.get("/projects/{project_id}/market_potential")
+async def get_market_potential(project_id: str, user = Depends(get_current_user)):
+    """Get market potential analysis for a project."""
+    # TODO: Implement market analysis
+    return {"market_potential": None}
+
+
+@app.get("/projects/{project_id}/assets")
+async def get_asset_sections(project_id: str, user = Depends(get_current_user)):
+    """Get asset hub sections (clinical, regulatory, manufacturing, IP, commercial)."""
+    # TODO: Implement asset categorization from documents
+    return {"assets": []}
+
+
+@app.get("/projects/{project_id}/metrics")
+async def get_metrics(project_id: str, user = Depends(get_current_user)):
+    """Get overall diligence metrics for a project."""
+    # TODO: Implement metrics calculation
+    return {
+        "metrics": {
+            "risk_score": None,
+            "completeness": None,
+            "regulatory_readiness": None,
+            "clinical_viability": None,
+            "commercial_potential": None
+        }
+    }
+
+
+@app.get("/projects/{project_id}/team_questions")
+async def get_team_questions(project_id: str, user = Depends(get_current_user)):
+    """Get team Q&A discussions for a project."""
+    # TODO: Implement team questions storage/retrieval
+    return {"team_questions": []}
+
+
+@app.post("/projects/{project_id}/ask")
+async def ask_question(project_id: str, question: str, user = Depends(get_current_user)):
+    """Ask AI a question about the project documents."""
+    # TODO: Implement RAG-based Q&A with HuggingFace
+    return {"answer": None, "citations": []}
