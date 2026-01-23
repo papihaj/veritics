@@ -2,88 +2,137 @@
 
 AI-powered biotech diligence platform (prototype stage).
 
+## Quick Start
+
+Run both servers in **separate terminals**:
+
+```bash
+# Terminal 1 - Backend (from project root)
+source venv/bin/activate
+uvicorn app.api.main:app --reload
+# Runs on http://localhost:8000
+
+# Terminal 2 - Frontend
+cd frontend
+npm run dev
+# Runs on http://localhost:8080
+```
+
+Open http://localhost:8080 in your browser.
 
 ## Project Structure
 
 ```
-diligence-copilot/
+pharma-diligence/
 ├── app/                  # Backend (FastAPI)
-│   ├── api/              # API routes
-│   ├── extraction/       # Extraction logic
-│   ├── intelligence/     # LLM-related code
-│   ├── models/           # ML / vector models
-│   ├── db/               # Database schema and setup
+│   ├── api/main.py       # All API routes
+│   ├── intelligence/     # LLM-related code (placeholder)
+│   ├── models/           # ML / vector models (placeholder)
+│   ├── db/               # Database schema
 │   └── config.py         # Config
-├── data/                 # Local data
-│   ├── uploads/          # Uploaded docs (gitignored)
-│   └── sample_docs/      # Example documents
-├── frontend/             # React app (to be created)
-├── tests/                # Unit tests
+├── frontend/             # React app (Vite + TypeScript)
+│   ├── src/
+│   │   ├── pages/        # Route pages
+│   │   ├── components/   # UI components
+│   │   ├── hooks/        # Custom hooks
+│   │   ├── lib/api.ts    # API client
+│   │   └── context/      # Auth context
+│   └── package.json
+├── data/                 # Local data (gitignored)
 ├── requirements.txt      # Python dependencies
-├── .env.template         # Config template
-├── .gitignore
-└── README.md
+└── .env                  # Environment variables
 ```
 
-## Setup Backend (FastAPI)
+## Backend Setup (FastAPI)
 
-### Create a virtual environment:
+### 1. Create virtual environment
 
 ```bash
 python3 -m venv venv
-source venv/bin/activate   
-# venv\Scripts\activate   
+source venv/bin/activate   # Mac/Linux
+# venv\Scripts\activate    # Windows
 ```
 
-### Install dependencies:
+### 2. Install dependencies
 
 ```bash
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### Run the API server:
+### 3. Run the server
 
 ```bash
 uvicorn app.api.main:app --reload
 ```
 
-### Verify the installation
+### 4. Verify
 
-Visit http://127.0.0.1:8000/health. You should receive:
+Visit http://localhost:8000/health - should return `{"status":"ok"}`
 
-```json
-{"status":"ok"}
+## Frontend Setup (React)
+
+### 1. Install dependencies
+
+```bash
+cd frontend
+npm install
 ```
+
+### 2. Run dev server
+
+```bash
+npm run dev
+```
+
+### 3. Verify
+
+Visit http://localhost:8080
+
+## API Endpoints
+
+### Auth
+- `POST /signup` - Create account
+- `POST /login` - Login, returns JWT token
+
+### Files
+- `POST /upload` - Upload file to S3 (requires auth)
+- `GET /files` - List user's files (requires auth)
+
+### Diligence Data (placeholders)
+- `GET /projects` - List projects
+- `GET /projects/{id}/key_findings` - Key insights
+- `GET /projects/{id}/risks` - Risk analysis
+- `GET /projects/{id}/molecule` - Molecule data
+- `GET /projects/{id}/clinical_highlights` - Clinical data
+- `GET /projects/{id}/strategic_highlights` - Strategic analysis
+- `GET /projects/{id}/market_potential` - Market analysis
+- `GET /projects/{id}/assets` - Asset hub sections
+- `GET /projects/{id}/metrics` - Diligence scores
+- `GET /projects/{id}/team_questions` - Team Q&A
+- `POST /projects/{id}/ask` - AI Q&A
 
 ## Environment Variables
 
-Copy `.env.template` to `.env` and edit as necessary:
+Copy `.env.template` to `.env`:
 
 ```bash
 cp .env.template .env
 ```
 
-Currently supported variables:
+Required:
+- `SUPABASE_URL` - Supabase project URL
+- `SUPABASE_SERVICE_ROLE_KEY` - Supabase service key
+- `AWS_ACCESS_KEY_ID` - AWS credentials
+- `AWS_SECRET_ACCESS_KEY` - AWS credentials
+- `AWS_REGION` - AWS region
+- `AWS_BUCKET_NAME` - S3 bucket name
+- `HUGGINGFACE_API_TOKEN` - HuggingFace token
 
-- `LLM_PROVIDER`: Set to `local`
-- `LLM_MODEL`: e.g., `llama3.1`
+## Tech Stack
 
-## Workflow
-
-- **Main Branch**: Stable, production-ready code.
-- **Feature Branches**: Create a new branch for every feature or bug fix.
-- **Pull Requests**: Commit and push to your branch, then open a PR for review.
-- **Separation of Concerns**: Backend (`app/`) and frontend (`frontend/`) reside in separate directories.
-
-## Notes
-
-- **Privacy**: All LLM processing is handled locally.
-- **Database**: Uses SQLite (`data/diligence.db`) for simplicity and portability - change after? 
-- **Storage**: The `data/uploads` directory contains fake/sample data for development. -- Have uploaded docs here: https://drive.google.com/drive/folders/1OSQZ9RLVYu-J_eMx6D0bszAKp9QRHmps?usp=sharing 
-
-## Next Steps
-
-1. Scaffold the React frontend in the `/frontend` directory.
-2. Implement the document upload API endpoint in FastAPI.
-3. Establish the connection: Frontend → Backend → Local LLM.
+- **Backend**: FastAPI + Supabase + AWS S3
+- **Frontend**: React 18 + Vite + TypeScript + Tailwind + shadcn/ui
+- **Auth**: Supabase Auth
+- **Storage**: AWS S3
+- **LLM**: HuggingFace Inference API
