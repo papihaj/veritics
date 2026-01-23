@@ -1,9 +1,23 @@
+# Environment files
 .env
+.env.local
+
+# Python
 __pycache__/
 *.pyc
+venv/
+
+# Database
 data/*.db
+
+# Node/Frontend
 node_modules/
+dist/
+.vite/
+
+# IDE
 .vscode/
+.idea/
 .idea/
 venv/
 .venv/
