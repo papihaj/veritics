@@ -3,36 +3,31 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.main import app
 
-def test_health_endpoint():
+
+@pytest.fixture
+def client():
+    """Create test client."""
+    return TestClient(app)
+
+
+def test_health_endpoint(client):
     """Test that health endpoint returns ok status."""
-    # Import here to avoid issues with missing env vars during collection
-    from app.api.main import app
-
-    client = TestClient(app)
     response = client.get("/health")
-
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
-def test_root_endpoint():
+def test_root_endpoint(client):
     """Test that root endpoint returns running message."""
-    from app.api.main import app
-
-    client = TestClient(app)
     response = client.get("/")
-
     assert response.status_code == 200
     assert response.json() == {"message": "API is running"}
 
 
-def test_projects_endpoint_requires_auth():
+def test_projects_endpoint_requires_auth(client):
     """Test that projects endpoint requires authentication."""
-    from app.api.main import app
-
-    client = TestClient(app)
     response = client.get("/projects")
-
     # Should return 403 Forbidden without auth token
     assert response.status_code == 403
