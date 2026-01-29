@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, HTTPException, Depends
+from fastapi import FastAPI, UploadFile, HTTPException, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from supabase import create_client, Client
@@ -8,11 +8,32 @@ from dotenv import load_dotenv
 from pathlib import Path
 from huggingface_hub import InferenceClient
 from pydantic import BaseModel
+from typing import Optional
+
+from app.extraction.vectorizer import Vectorizer
+from app.models.chroma_client import ChromaClient
+from app.db.schema import SessionLocal, Chunk
 
 
 class AuthRequest(BaseModel):
     email: str
     password: str
+
+
+class SearchRequest(BaseModel):
+    query: str
+    n_results: int = 10
+    chunk_type: Optional[str] = None  # 'text', 'table', 'key_finding'
+
+
+class ChunkResponse(BaseModel):
+    id: int
+    chunk_index: int
+    chunk_type: str
+    content: str
+    chunk_metadata: dict
+    chroma_id: str
+    embedding_model: str
 
 #Path Loading
 env_path = Path(__file__).parent.parent.parent / ".env"
@@ -242,3 +263,172 @@ async def ask_question(project_id: str, question: str, user = Depends(get_curren
     """Ask AI a question about the project documents."""
     # TODO: Implement RAG-based Q&A with HuggingFace
     return {"answer": None, "citations": []}
+
+
+# ============================================
+# VECTOR SEARCH ENDPOINTS
+# ============================================
+
+@app.post("/search/vectors")
+async def vector_search(request: SearchRequest, user = Depends(get_current_user)):
+    """
+    Semantic search across document chunks using vector similarity.
+    
+    Args:
+        request: SearchRequest with query text, number of results, and optional filters
+        
+    Returns:
+        List of matching chunks with similarity scores
+    """
+    try:
+        # Initialize vectorizer and Chroma client
+        vectorizer = Vectorizer()
+        chroma_client = ChromaClient()
+        
+        # Build metadata filter if chunk_type is specified
+        where_filter = None
+        if request.chunk_type:
+            where_filter = {"chunk_type": request.chunk_type}
+        
+        # Perform vector search
+        results = chroma_client.search_by_text(
+            query_text=request.query,
+            vectorizer=vectorizer,
+            n_results=request.n_results,
+            where=where_filter
+        )
+        
+        # Format results
+        formatted_results = []
+        if results["ids"] and len(results["ids"]) > 0:
+            for i in range(len(results["ids"][0])):
+                formatted_results.append({
+                    "chunk_id": results["ids"][0][i],
+                    "content": results["documents"][0][i],
+                    "metadata": results["metadatas"][0][i],
+                    "similarity_distance": results["distances"][0][i]
+                })
+        
+        return {
+            "query": request.query,
+            "results_count": len(formatted_results),
+            "results": formatted_results
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
+
+
+@app.get("/chunks")
+async def get_chunks(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=500),
+    chunk_type: Optional[str] = Query(None),
+    user = Depends(get_current_user)
+):
+    """
+    Get chunks from the database with pagination and filtering.
+    
+    Args:
+        skip: Number of chunks to skip (for pagination)
+        limit: Maximum number of chunks to return
+        chunk_type: Filter by chunk type ('text', 'table', 'key_finding')
+        
+    Returns:
+        List of chunks with metadata
+    """
+    try:
+        db = SessionLocal()
+        
+        # Build query
+        query = db.query(Chunk)
+        
+        # Apply filters
+        if chunk_type:
+            query = query.filter(Chunk.chunk_type == chunk_type)
+        
+        # Apply pagination
+        chunks = query.offset(skip).limit(limit).all()
+        
+        # Get total count
+        total_count = query.count()
+        
+        db.close()
+        
+        return {
+            "total": total_count,
+            "skip": skip,
+            "limit": limit,
+            "chunks": [
+                {
+                    "id": chunk.id,
+                    "chunk_index": chunk.chunk_index,
+                    "chunk_type": chunk.chunk_type,
+                    "content": chunk.content[:500] + "..." if len(chunk.content) > 500 else chunk.content,
+                    "chunk_metadata": chunk.chunk_metadata,
+                    "chroma_id": chunk.chroma_id,
+                    "embedding_model": chunk.embedding_model
+                }
+                for chunk in chunks
+            ]
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch chunks: {str(e)}")
+
+
+@app.get("/chunks/{chunk_id}")
+async def get_chunk_by_id(chunk_id: int, user = Depends(get_current_user)):
+    """Get a specific chunk by database ID."""
+    try:
+        db = SessionLocal()
+        chunk = db.query(Chunk).filter(Chunk.id == chunk_id).first()
+        db.close()
+        
+        if not chunk:
+            raise HTTPException(status_code=404, detail="Chunk not found")
+        
+        return {
+            "id": chunk.id,
+            "chunk_index": chunk.chunk_index,
+            "chunk_type": chunk.chunk_type,
+            "content": chunk.content,
+            "chunk_metadata": chunk.chunk_metadata,
+            "chroma_id": chunk.chroma_id,
+            "embedding_model": chunk.embedding_model,
+            "created_at": chunk.created_at
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch chunk: {str(e)}")
+
+
+@app.get("/vector-stats")
+async def get_vector_stats(user = Depends(get_current_user)):
+    """Get statistics about the vector database."""
+    try:
+        chroma_client = ChromaClient()
+        db = SessionLocal()
+        
+        # Get counts from database
+        total_chunks = db.query(Chunk).count()
+        text_chunks = db.query(Chunk).filter(Chunk.chunk_type == "text").count()
+        table_chunks = db.query(Chunk).filter(Chunk.chunk_type == "table").count()
+        key_finding_chunks = db.query(Chunk).filter(Chunk.chunk_type == "key_finding").count()
+        
+        db.close()
+        
+        return {
+            "database_chunks": total_chunks,
+            "chroma_vectors": chroma_client.count(),
+            "breakdown": {
+                "text": text_chunks,
+                "table": table_chunks,
+                "key_finding": key_finding_chunks
+            }
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch stats: {str(e)}")
