@@ -151,3 +151,91 @@ export const healthApi = {
     return response.json();
   },
 };
+
+// Project types
+export interface Project {
+  id: number;
+  name: string;
+  description: string | null;
+  created_at: string;
+  updated_at?: string;
+  file_count: number;
+}
+
+export interface ProjectFile {
+  id: number;
+  filename: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  error_message: string | null;
+  uploaded_at: string;
+  processed_at: string | null;
+  chunk_count?: number;
+}
+
+export interface ProjectDetail extends Omit<Project, 'file_count'> {
+  files: ProjectFile[];
+}
+
+export interface KeyFinding {
+  id: number;
+  content: string;
+  chunk_type: string;
+  section_heading: string | null;
+  page: number | null;
+  source: string | null;
+}
+
+export interface CreateProjectRequest {
+  name: string;
+  description?: string;
+}
+
+// Projects API
+export const projectsApi = {
+  async create(data: CreateProjectRequest): Promise<Project> {
+    const response = await fetchWithAuth('/projects', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return response.json();
+  },
+
+  async list(): Promise<{ projects: Project[] }> {
+    const response = await fetchWithAuth('/projects', {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async get(projectId: number): Promise<{ project: ProjectDetail }> {
+    const response = await fetchWithAuth(`/projects/${projectId}`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async uploadFile(projectId: number, file: File): Promise<{ id: number; filename: string; status: string; message: string }> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const response = await fetchWithAuth(`/projects/${projectId}/files`, {
+      method: 'POST',
+      body: formData,
+    });
+    return response.json();
+  },
+
+  async getFileStatus(projectId: number, fileId: number): Promise<ProjectFile> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/status`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getKeyFindings(projectId: number): Promise<{ key_findings: KeyFinding[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/key_findings`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+};

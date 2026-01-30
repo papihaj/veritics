@@ -12,6 +12,8 @@ import MoleculeOverview from "./pages/MoleculeOverview";
 import AssetHub from "./pages/AssetHub";
 import DiligenceOverview from "./pages/DiligenceOverview";
 import MyFiles from "./pages/MyFiles";
+import Projects from "./pages/Projects";
+import ProjectDetail from "./pages/ProjectDetail";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -31,6 +33,8 @@ const App = () => (
             {/* Protected routes */}
             <Route path="/" element={<ProtectedRoute><Index /></ProtectedRoute>} />
             <Route path="/files" element={<ProtectedRoute><MyFiles /></ProtectedRoute>} />
+            <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
+            <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
             <Route path="/project/molecule" element={<ProtectedRoute><MoleculeOverview /></ProtectedRoute>} />
             <Route path="/project/assets" element={<ProtectedRoute><AssetHub /></ProtectedRoute>} />
             <Route path="/project/diligence" element={<ProtectedRoute><DiligenceOverview /></ProtectedRoute>} />

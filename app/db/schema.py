@@ -1,10 +1,44 @@
-from sqlalchemy import create_engine, Column, Integer, String, JSON, DateTime, Text, ForeignKey
+from sqlalchemy import create_engine, Column, Integer, String, JSON, DateTime, Text, ForeignKey, Boolean
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
 from datetime import datetime
 from app.config import DB_PATH
 
 Base = declarative_base()
+
+
+class Project(Base):
+    """A diligence project containing multiple documents for analysis."""
+    __tablename__ = "projects"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(255), nullable=False)
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    files = relationship("ProjectFile", back_populates="project", cascade="all, delete-orphan")
+
+
+class ProjectFile(Base):
+    """A file uploaded to a project, tracking processing status."""
+    __tablename__ = "project_files"
+
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    document_id = Column(Integer, ForeignKey("documents.id"), nullable=True)
+    filename = Column(String(255), nullable=False)
+    s3_key = Column(String(500), nullable=False)
+    status = Column(String(20), default="pending")  # pending, processing, completed, failed
+    error_message = Column(Text, nullable=True)
+    uploaded_at = Column(DateTime, default=datetime.utcnow)
+    processed_at = Column(DateTime, nullable=True)
+
+    # Relationships
+    project = relationship("Project", back_populates="files")
+    document = relationship("Document")
 
 class Document(Base):
     __tablename__ = "documents"
@@ -33,19 +67,22 @@ class Chunk(Base):
     __tablename__ = "chunks"
     id = Column(Integer, primary_key=True)
     document_id = Column(Integer, ForeignKey("documents.id"), nullable=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=True)
     chunk_index = Column(Integer)  # Position in original document
     chunk_type = Column(String(50))  # 'text', 'table', 'key_finding'
     content = Column(Text, nullable=False)
     chunk_metadata = Column(JSON)  # Store section_id, heading, page, tokens, etc.
-    
+    is_key_finding = Column(Boolean, default=False)
+
     # Vector storage reference
     chroma_id = Column(String(255))  # ID in Chroma vector store
     embedding_model = Column(String(100))  # Model used for embedding
-    
+
     created_at = Column(DateTime, default=datetime.utcnow)
-    
+
     # Relationships
     document = relationship("Document", back_populates="chunks")
+    project = relationship("Project")
 
 engine = create_engine(f"sqlite:///{DB_PATH}")
 Base.metadata.create_all(engine)

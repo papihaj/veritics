@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import List, Dict, Optional, Any
 
-from schema_models import Document, DocumentMetadata, Section, Table, Image, ContentBlock
+from app.extraction.schema_models import Document, DocumentMetadata, Section, Table, Image, ContentBlock
 
 class DocumentBuilder:
     def __init__(self, docling_output: Dict[str, Any]):

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, HTTPException, Depends, Query
+from fastapi import FastAPI, UploadFile, HTTPException, Depends, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from supabase import create_client, Client
@@ -8,11 +8,13 @@ from dotenv import load_dotenv
 from pathlib import Path
 from huggingface_hub import InferenceClient
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List
+from datetime import datetime
 
 from app.extraction.vectorizer import Vectorizer
 from app.models.chroma_client import ChromaClient
-from app.db.schema import SessionLocal, Chunk
+from app.db.schema import SessionLocal, Chunk, Project, ProjectFile
+from app.extraction.pipeline import process_document_async
 
 
 class AuthRequest(BaseModel):
@@ -34,6 +36,37 @@ class ChunkResponse(BaseModel):
     chunk_metadata: dict
     chroma_id: str
     embedding_model: str
+
+
+class ProjectCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+
+
+class ProjectResponse(BaseModel):
+    id: int
+    name: str
+    description: Optional[str]
+    created_at: datetime
+    file_count: int = 0
+
+
+class ProjectFileResponse(BaseModel):
+    id: int
+    filename: str
+    status: str
+    error_message: Optional[str]
+    uploaded_at: datetime
+    processed_at: Optional[datetime]
+
+
+class KeyFindingResponse(BaseModel):
+    id: int
+    content: str
+    chunk_type: str
+    section_heading: Optional[str]
+    page: Optional[int]
+    source: Optional[str]
 
 #Path Loading
 env_path = Path(__file__).parent.parent.parent / ".env"
@@ -170,74 +203,308 @@ async def list_files(user = Depends(get_current_user)):
 
 
 # ============================================
-# DILIGENCE DATA ENDPOINTS (Placeholder)
+# PROJECT ENDPOINTS
 # ============================================
+
+@app.post("/projects")
+async def create_project(project: ProjectCreate, user = Depends(get_current_user)):
+    """Create a new diligence project."""
+    try:
+        db = SessionLocal()
+        new_project = Project(
+            user_id=user.id,
+            name=project.name,
+            description=project.description
+        )
+        db.add(new_project)
+        db.commit()
+        db.refresh(new_project)
+        db.close()
+
+        return {
+            "id": new_project.id,
+            "name": new_project.name,
+            "description": new_project.description,
+            "created_at": new_project.created_at
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create project: {str(e)}")
+
 
 @app.get("/projects")
 async def get_projects(user = Depends(get_current_user)):
-    """Get all projects for the current user."""
-    # TODO: Implement project fetching from database
-    return {"projects": []}
+    """Get all projects for the current user with file counts."""
+    try:
+        db = SessionLocal()
+        projects = db.query(Project).filter(Project.user_id == user.id).all()
+
+        result = []
+        for proj in projects:
+            file_count = db.query(ProjectFile).filter(ProjectFile.project_id == proj.id).count()
+            result.append({
+                "id": proj.id,
+                "name": proj.name,
+                "description": proj.description,
+                "created_at": proj.created_at,
+                "updated_at": proj.updated_at,
+                "file_count": file_count
+            })
+
+        db.close()
+        return {"projects": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch projects: {str(e)}")
 
 
 @app.get("/projects/{project_id}")
-async def get_project(project_id: str, user = Depends(get_current_user)):
-    """Get a specific project by ID."""
-    # TODO: Implement single project fetching
-    return {"project": None}
+async def get_project(project_id: int, user = Depends(get_current_user)):
+    """Get a specific project by ID with its files."""
+    try:
+        db = SessionLocal()
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            db.close()
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        files = db.query(ProjectFile).filter(ProjectFile.project_id == project_id).all()
+        db.close()
+
+        return {
+            "project": {
+                "id": project.id,
+                "name": project.name,
+                "description": project.description,
+                "created_at": project.created_at,
+                "updated_at": project.updated_at,
+                "files": [
+                    {
+                        "id": f.id,
+                        "filename": f.filename,
+                        "status": f.status,
+                        "error_message": f.error_message,
+                        "uploaded_at": f.uploaded_at,
+                        "processed_at": f.processed_at
+                    }
+                    for f in files
+                ]
+            }
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch project: {str(e)}")
+
+
+@app.post("/projects/{project_id}/files")
+async def upload_project_file(
+    project_id: int,
+    file: UploadFile,
+    background_tasks: BackgroundTasks,
+    user = Depends(get_current_user)
+):
+    """Upload a file to a project and trigger background processing."""
+    db = SessionLocal()
+
+    try:
+        # Verify project exists and belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Read file content
+        file_content = await file.read()
+
+        # Create S3 key with project structure
+        s3_key = f"{user.id}/{project_id}/{file.filename}"
+
+        # Upload to S3
+        s3_client.put_object(
+            Bucket=BUCKET_NAME,
+            Key=s3_key,
+            Body=file_content,
+        )
+
+        # Create ProjectFile record
+        project_file = ProjectFile(
+            project_id=project_id,
+            filename=file.filename,
+            s3_key=s3_key,
+            status="pending"
+        )
+        db.add(project_file)
+        db.commit()
+        db.refresh(project_file)
+
+        # Trigger background processing
+        background_tasks.add_task(
+            process_document_async,
+            project_file_id=project_file.id,
+            project_id=project_id
+        )
+
+        return {
+            "id": project_file.id,
+            "filename": project_file.filename,
+            "status": "pending",
+            "message": "File uploaded, processing started"
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}")
+    finally:
+        db.close()
+
+
+@app.get("/projects/{project_id}/files/{file_id}/status")
+async def get_file_status(project_id: int, file_id: int, user = Depends(get_current_user)):
+    """Get the processing status of a project file."""
+    try:
+        db = SessionLocal()
+
+        # Verify project belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            db.close()
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Get file
+        project_file = db.query(ProjectFile).filter(
+            ProjectFile.id == file_id,
+            ProjectFile.project_id == project_id
+        ).first()
+
+        if not project_file:
+            db.close()
+            raise HTTPException(status_code=404, detail="File not found")
+
+        # Get chunk count if processed
+        chunk_count = None
+        if project_file.status == "completed" and project_file.document_id:
+            chunk_count = db.query(Chunk).filter(
+                Chunk.document_id == project_file.document_id
+            ).count()
+
+        db.close()
+
+        return {
+            "id": project_file.id,
+            "filename": project_file.filename,
+            "status": project_file.status,
+            "error_message": project_file.error_message,
+            "uploaded_at": project_file.uploaded_at,
+            "processed_at": project_file.processed_at,
+            "chunk_count": chunk_count
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch file status: {str(e)}")
 
 
 @app.get("/projects/{project_id}/key_findings")
-async def get_key_findings(project_id: str, user = Depends(get_current_user)):
-    """Get key findings/insights for a project."""
-    # TODO: Implement key findings extraction from documents
-    return {"key_findings": []}
+async def get_key_findings(project_id: int, user = Depends(get_current_user)):
+    """Get key findings for a project from processed documents."""
+    try:
+        db = SessionLocal()
+
+        # Verify project belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            db.close()
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Query chunks marked as key findings for this project
+        key_finding_chunks = db.query(Chunk).filter(
+            Chunk.project_id == project_id,
+            Chunk.is_key_finding == True
+        ).all()
+
+        db.close()
+
+        # Format results
+        key_findings = []
+        for chunk in key_finding_chunks:
+            metadata = chunk.chunk_metadata or {}
+            key_findings.append({
+                "id": chunk.id,
+                "content": chunk.content,
+                "chunk_type": chunk.chunk_type,
+                "section_heading": metadata.get("section_heading"),
+                "page": metadata.get("start_page"),
+                "source": metadata.get("source")
+            })
+
+        return {"key_findings": key_findings}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch key findings: {str(e)}")
 
 
 @app.get("/projects/{project_id}/risks")
-async def get_risks(project_id: str, user = Depends(get_current_user)):
+async def get_risks(project_id: int, user = Depends(get_current_user)):
     """Get risk analysis for a project."""
     # TODO: Implement risk analysis from documents
     return {"risks": []}
 
 
 @app.get("/projects/{project_id}/molecule")
-async def get_molecule_data(project_id: str, user = Depends(get_current_user)):
+async def get_molecule_data(project_id: int, user = Depends(get_current_user)):
     """Get molecule/drug data for a project."""
     # TODO: Implement molecule data extraction
     return {"molecule": None}
 
 
 @app.get("/projects/{project_id}/clinical_highlights")
-async def get_clinical_highlights(project_id: str, user = Depends(get_current_user)):
+async def get_clinical_highlights(project_id: int, user = Depends(get_current_user)):
     """Get clinical trial highlights for a project."""
     # TODO: Implement clinical data extraction
     return {"clinical_highlights": []}
 
 
 @app.get("/projects/{project_id}/strategic_highlights")
-async def get_strategic_highlights(project_id: str, user = Depends(get_current_user)):
+async def get_strategic_highlights(project_id: int, user = Depends(get_current_user)):
     """Get strategic highlights for a project."""
     # TODO: Implement strategic analysis
     return {"strategic_highlights": []}
 
 
 @app.get("/projects/{project_id}/market_potential")
-async def get_market_potential(project_id: str, user = Depends(get_current_user)):
+async def get_market_potential(project_id: int, user = Depends(get_current_user)):
     """Get market potential analysis for a project."""
     # TODO: Implement market analysis
     return {"market_potential": None}
 
 
 @app.get("/projects/{project_id}/assets")
-async def get_asset_sections(project_id: str, user = Depends(get_current_user)):
+async def get_asset_sections(project_id: int, user = Depends(get_current_user)):
     """Get asset hub sections (clinical, regulatory, manufacturing, IP, commercial)."""
     # TODO: Implement asset categorization from documents
     return {"assets": []}
 
 
 @app.get("/projects/{project_id}/metrics")
-async def get_metrics(project_id: str, user = Depends(get_current_user)):
+async def get_metrics(project_id: int, user = Depends(get_current_user)):
     """Get overall diligence metrics for a project."""
     # TODO: Implement metrics calculation
     return {
@@ -252,14 +519,14 @@ async def get_metrics(project_id: str, user = Depends(get_current_user)):
 
 
 @app.get("/projects/{project_id}/team_questions")
-async def get_team_questions(project_id: str, user = Depends(get_current_user)):
+async def get_team_questions(project_id: int, user = Depends(get_current_user)):
     """Get team Q&A discussions for a project."""
     # TODO: Implement team questions storage/retrieval
     return {"team_questions": []}
 
 
 @app.post("/projects/{project_id}/ask")
-async def ask_question(project_id: str, question: str, user = Depends(get_current_user)):
+async def ask_question(project_id: int, question: str, user = Depends(get_current_user)):
     """Ask AI a question about the project documents."""
     # TODO: Implement RAG-based Q&A with HuggingFace
     return {"answer": None, "citations": []}
