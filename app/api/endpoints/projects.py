@@ -1,0 +1,236 @@
+from fastapi import APIRouter, UploadFile, HTTPException, Depends, BackgroundTasks
+
+from app.core.security import get_current_user
+from app.schemas import ProjectCreate
+from app.services.s3_service import upload_file as s3_upload
+from app.services import project_service, rag_service
+from app.extraction.pipeline import process_document_async
+
+router = APIRouter()
+
+
+# ── CRUD ───────────────────────────────────────────────────────────────────
+
+
+@router.post("/projects")
+async def create_project(project: ProjectCreate, user=Depends(get_current_user)):
+    """Create a new diligence project."""
+    try:
+        return project_service.create_project(
+            user_id=user.id, name=project.name, description=project.description
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create project: {str(e)}")
+
+
+@router.get("/projects")
+async def get_projects(user=Depends(get_current_user)):
+    """List all projects for the current user."""
+    try:
+        return {"projects": project_service.get_projects(user.id)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch projects: {str(e)}")
+
+
+@router.get("/projects/{project_id}")
+async def get_project(project_id: int, user=Depends(get_current_user)):
+    """Get a single project with its files."""
+    try:
+        project = project_service.get_project_with_files(project_id, user.id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"project": project}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch project: {str(e)}")
+
+
+# ── Project-file management ───────────────────────────────────────────────
+
+
+@router.post("/projects/{project_id}/files")
+async def upload_project_file(
+    project_id: int,
+    file: UploadFile,
+    background_tasks: BackgroundTasks,
+    user=Depends(get_current_user),
+):
+    """Upload a file to a project and start background processing."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        file_content = await file.read()
+        s3_key = f"{user.id}/{project_id}/{file.filename}"
+        s3_upload(s3_key, file_content)
+
+        project_file = project_service.create_project_file(project_id, file.filename, s3_key)
+
+        background_tasks.add_task(
+            process_document_async,
+            project_file_id=project_file["id"],
+            project_id=project_id,
+        )
+
+        return {
+            "id": project_file["id"],
+            "filename": project_file["filename"],
+            "status": "pending",
+            "message": "File uploaded, processing started",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}")
+
+
+@router.get("/projects/{project_id}/files/{file_id}/status")
+async def get_file_status(project_id: int, file_id: int, user=Depends(get_current_user)):
+    """Get the processing status of a project file."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        status = project_service.get_file_status(project_id, file_id)
+        if not status:
+            raise HTTPException(status_code=404, detail="File not found")
+        return status
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch file status: {str(e)}")
+
+
+@router.delete("/projects/{project_id}/files/{file_id}")
+async def delete_project_file(project_id: int, file_id: int, user=Depends(get_current_user)):
+    """Delete a project file and all associated data."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        result = project_service.delete_project_file(project_id, file_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        return {"message": "File deleted successfully", "file_id": file_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete file: {str(e)}")
+
+
+# ── Project analysis endpoints ─────────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/key_findings")
+async def get_key_findings(project_id: int, user=Depends(get_current_user)):
+    """Key findings extracted from processed documents."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"key_findings": rag_service.get_key_findings(project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch key findings: {str(e)}")
+
+
+@router.get("/projects/{project_id}/risks")
+async def get_risks(project_id: int, user=Depends(get_current_user)):
+    """Risk analysis for a project."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"risks": rag_service.get_risks(project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch risks: {str(e)}")
+
+
+@router.get("/projects/{project_id}/molecule")
+async def get_molecule_data(project_id: int, user=Depends(get_current_user)):
+    """Molecule / drug-compound data via RAG extraction."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"molecule": rag_service.get_molecule_data(project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch molecule data: {str(e)}")
+
+
+@router.get("/projects/{project_id}/clinical_highlights")
+async def get_clinical_highlights(project_id: int, user=Depends(get_current_user)):
+    """Clinical trial highlights for a project."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"clinical_highlights": rag_service.get_clinical_highlights(project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch clinical highlights: {str(e)}")
+
+
+@router.get("/projects/{project_id}/strategic_highlights")
+async def get_strategic_highlights(project_id: int, user=Depends(get_current_user)):
+    """Strategic highlights for a project."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"strategic_highlights": rag_service.get_strategic_highlights(project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch strategic highlights: {str(e)}")
+
+
+@router.get("/projects/{project_id}/assets")
+async def get_asset_sections(project_id: int, user=Depends(get_current_user)):
+    """Asset hub sections from pre-extracted insights."""
+    try:
+        if not project_service.verify_project_ownership(project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"assets": rag_service.get_asset_sections(project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch assets: {str(e)}")
+
+
+# ── Stub / TODO endpoints ──────────────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/market_potential")
+async def get_market_potential(project_id: int, user=Depends(get_current_user)):
+    # TODO: Implement market analysis
+    return {"market_potential": None}
+
+
+@router.get("/projects/{project_id}/metrics")
+async def get_metrics(project_id: int, user=Depends(get_current_user)):
+    # TODO: Implement metrics calculation
+    return {
+        "metrics": {
+            "risk_score": None,
+            "completeness": None,
+            "regulatory_readiness": None,
+            "clinical_viability": None,
+            "commercial_potential": None,
+        }
+    }
+
+
+@router.get("/projects/{project_id}/team_questions")
+async def get_team_questions(project_id: int, user=Depends(get_current_user)):
+    # TODO: Implement team questions storage/retrieval
+    return {"team_questions": []}
+
+
+@router.post("/projects/{project_id}/ask")
+async def ask_question(project_id: int, question: str, user=Depends(get_current_user)):
+    # TODO: Implement RAG-based Q&A
+    return {"answer": None, "citations": []}

@@ -9,7 +9,7 @@ import requests
 from typing import Optional, Dict, Any, List
 from abc import ABC, abstractmethod
 
-from app.config import LLM_PROVIDER, LLM_MODEL
+from app.core.config import LLM_PROVIDER, LLM_MODEL
 
 
 class BaseLLMClient(ABC):

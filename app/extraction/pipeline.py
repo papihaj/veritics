@@ -19,7 +19,7 @@ from app.extraction.chunk.chunker import DocumentChunker
 from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
 from app.models.chroma_client import ChromaClient
 from app.db.schema import SessionLocal, Document, Chunk, ProjectFile, ProjectInsight
-from app.config import EMBEDDING_MODEL
+from app.core.config import EMBEDDING_MODEL
 from app.intelligence.llm_client import (
     get_llm_client,
     build_context_from_chunks,

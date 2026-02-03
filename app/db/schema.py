@@ -2,7 +2,7 @@ from sqlalchemy import create_engine, Column, Integer, String, JSON, DateTime, T
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
 from datetime import datetime
-from app.config import DB_PATH
+from app.core.config import DB_PATH
 
 Base = declarative_base()
 

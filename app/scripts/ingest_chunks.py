@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
 from app.models.chroma_client import ChromaClient
 from app.db.schema import SessionLocal, Chunk
-from app.config import EMBEDDING_MODEL
+from app.core.config import EMBEDDING_MODEL
 
 
 def load_chunks_from_json(json_path: str) -> Dict[str, Any]:

@@ -5,7 +5,7 @@ Supports multiple embedding providers: HuggingFace, OpenAI, local models.
 
 from typing import List, Dict, Any
 from sentence_transformers import SentenceTransformer
-from app.config import EMBEDDING_PROVIDER, EMBEDDING_MODEL
+from app.core.config import EMBEDDING_PROVIDER, EMBEDDING_MODEL
 
 
 class Vectorizer:

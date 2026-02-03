@@ -5,7 +5,7 @@ Chroma vector database client for storing and retrieving document chunks.
 from typing import List, Dict, Any, Optional
 import chromadb
 from chromadb.config import Settings
-from app.config import CHROMA_DIR, CHROMA_COLLECTION_NAME
+from app.core.config import CHROMA_DIR, CHROMA_COLLECTION_NAME
 
 
 class ChromaClient:
