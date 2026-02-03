@@ -13,8 +13,16 @@ from datetime import datetime
 
 from app.extraction.vectorizer import Vectorizer
 from app.models.chroma_client import ChromaClient
-from app.db.schema import SessionLocal, Chunk, Project, ProjectFile
+from app.db.schema import SessionLocal, Chunk, Project, ProjectFile, ProjectInsight
 from app.extraction.pipeline import process_document_async
+from app.intelligence.llm_client import (
+    get_llm_client,
+    build_context_from_chunks,
+    MOLECULE_EXTRACTION_PROMPT,
+    CLINICAL_EXTRACTION_PROMPT,
+    STRATEGIC_EXTRACTION_PROMPT,
+    RISK_EXTRACTION_PROMPT,
+)
 
 
 class AuthRequest(BaseModel):
@@ -416,6 +424,72 @@ async def get_file_status(project_id: int, file_id: int, user = Depends(get_curr
         raise HTTPException(status_code=500, detail=f"Failed to fetch file status: {str(e)}")
 
 
+@app.delete("/projects/{project_id}/files/{file_id}")
+async def delete_project_file(project_id: int, file_id: int, user = Depends(get_current_user)):
+    """Delete a file from a project, including S3, chunks, and database records."""
+    db = SessionLocal()
+
+    try:
+        # Verify project belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Get the file
+        project_file = db.query(ProjectFile).filter(
+            ProjectFile.id == file_id,
+            ProjectFile.project_id == project_id
+        ).first()
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        # Delete from S3
+        try:
+            s3_client.delete_object(Bucket=BUCKET_NAME, Key=project_file.s3_key)
+        except Exception as e:
+            print(f"Warning: Failed to delete from S3: {e}")
+
+        # Delete chunks from ChromaDB
+        if project_file.document_id:
+            try:
+                chroma_client = ChromaClient()
+                # Get chunk IDs for this document
+                chunks = db.query(Chunk).filter(
+                    Chunk.document_id == project_file.document_id
+                ).all()
+                chunk_ids = [c.chroma_id for c in chunks if c.chroma_id]
+                if chunk_ids:
+                    chroma_client.delete_chunks(chunk_ids)
+            except Exception as e:
+                print(f"Warning: Failed to delete from ChromaDB: {e}")
+
+            # Delete chunks from SQLite (cascade should handle this, but being explicit)
+            db.query(Chunk).filter(Chunk.document_id == project_file.document_id).delete()
+
+            # Delete the document record
+            from app.db.schema import Document
+            db.query(Document).filter(Document.id == project_file.document_id).delete()
+
+        # Delete the project file record
+        db.delete(project_file)
+        db.commit()
+
+        return {"message": "File deleted successfully", "file_id": file_id}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to delete file: {str(e)}")
+    finally:
+        db.close()
+
+
 @app.get("/projects/{project_id}/key_findings")
 async def get_key_findings(project_id: int, user = Depends(get_current_user)):
     """Get key findings for a project from processed documents."""
@@ -463,30 +537,423 @@ async def get_key_findings(project_id: int, user = Depends(get_current_user)):
 
 @app.get("/projects/{project_id}/risks")
 async def get_risks(project_id: int, user = Depends(get_current_user)):
-    """Get risk analysis for a project."""
-    # TODO: Implement risk analysis from documents
-    return {"risks": []}
+    """Get risk analysis for a project from stored insights."""
+    try:
+        db = SessionLocal()
+
+        # Verify project belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            db.close()
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # First, try to get pre-extracted insights from database
+        insights = db.query(ProjectInsight).filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "risk"
+        ).order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc()).all()
+
+        if insights:
+            risks = []
+            for insight in insights:
+                metadata = insight.extra_data or {}
+                # Map importance to severity for backward compatibility
+                severity = insight.importance.title() if insight.importance else "Medium"
+                risks.append({
+                    "id": insight.id,
+                    "content": insight.content,
+                    "category": insight.title or "General",
+                    "severity": severity,
+                    "evidence": metadata.get("evidence"),
+                    "mitigation": metadata.get("mitigation"),
+                    "source": metadata.get("source")
+                })
+            db.close()
+            return {"risks": risks}
+
+        # Fallback: on-demand extraction for older projects
+        db.close()
+
+        vectorizer = Vectorizer()
+        chroma_client = ChromaClient()
+
+        risk_queries = [
+            "What are the safety risks and adverse events?",
+            "What regulatory risks exist?",
+            "What clinical development risks are present?",
+        ]
+
+        risk_chunks = []
+        seen_ids = set()
+
+        for query in risk_queries:
+            results = chroma_client.search_by_text(
+                query_text=query,
+                vectorizer=vectorizer,
+                n_results=5,
+                where={"project_id": str(project_id)}
+            )
+
+            if results["ids"] and len(results["ids"]) > 0:
+                for i in range(len(results["ids"][0])):
+                    chunk_id = results["ids"][0][i]
+                    if chunk_id not in seen_ids:
+                        seen_ids.add(chunk_id)
+                        risk_chunks.append({
+                            "content": results["documents"][0][i],
+                            "metadata": results["metadatas"][0][i],
+                            "distance": results["distances"][0][i]
+                        })
+
+        if not risk_chunks:
+            return {"risks": []}
+
+        risk_chunks.sort(key=lambda x: x["distance"])
+        top_chunks = risk_chunks[:15]
+
+        context = build_context_from_chunks(top_chunks)
+        llm = get_llm_client()
+        prompt = RISK_EXTRACTION_PROMPT.format(context=context)
+
+        extracted_data = llm.generate_json(
+            prompt,
+            system_prompt="You are a pharmaceutical risk analyst. Identify and clearly describe risks."
+        )
+
+        extracted_risks = extracted_data.get("risks", [])
+        risks = []
+
+        for idx, risk in enumerate(extracted_risks):
+            risks.append({
+                "id": idx + 1,
+                "content": risk.get("description", ""),
+                "category": risk.get("category", "General"),
+                "severity": risk.get("severity", "Medium"),
+                "evidence": risk.get("evidence"),
+                "mitigation": risk.get("mitigation"),
+                "source": top_chunks[0]["metadata"].get("source") if top_chunks else None
+            })
+
+        return {"risks": risks}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch risks: {str(e)}")
 
 
 @app.get("/projects/{project_id}/molecule")
 async def get_molecule_data(project_id: int, user = Depends(get_current_user)):
-    """Get molecule/drug data for a project."""
-    # TODO: Implement molecule data extraction
-    return {"molecule": None}
+    """Get molecule/drug data for a project using RAG with LLM extraction."""
+    try:
+        db = SessionLocal()
+
+        # Verify project belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            db.close()
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Search for molecule-related chunks using semantic search
+        vectorizer = Vectorizer()
+        chroma_client = ChromaClient()
+
+        # Questions to find relevant molecule information
+        molecule_queries = [
+            "What is the name and mechanism of action of the drug or molecule?",
+            "What is the biological target and how does the compound interact with it?",
+            "What disease or condition is this drug being developed to treat?",
+            "What is the chemical structure, formulation, or drug class?",
+            "What clinical development phase is this molecule in?"
+        ]
+
+        molecule_chunks = []
+        seen_ids = set()
+
+        for query in molecule_queries:
+            results = chroma_client.search_by_text(
+                query_text=query,
+                vectorizer=vectorizer,
+                n_results=5,
+                where={"project_id": str(project_id)}
+            )
+
+            if results["ids"] and len(results["ids"]) > 0:
+                for i in range(len(results["ids"][0])):
+                    chunk_id = results["ids"][0][i]
+                    if chunk_id not in seen_ids:
+                        seen_ids.add(chunk_id)
+                        molecule_chunks.append({
+                            "content": results["documents"][0][i],
+                            "metadata": results["metadatas"][0][i],
+                            "distance": results["distances"][0][i]
+                        })
+
+        db.close()
+
+        if not molecule_chunks:
+            return {"molecule": None}
+
+        # Sort by relevance and take top results
+        molecule_chunks.sort(key=lambda x: x["distance"])
+        top_chunks = molecule_chunks[:15]
+
+        # Build context for LLM
+        context = build_context_from_chunks(top_chunks)
+
+        # Use LLM to extract structured information
+        llm = get_llm_client()
+        prompt = MOLECULE_EXTRACTION_PROMPT.format(context=context)
+
+        extracted_data = llm.generate_json(
+            prompt,
+            system_prompt="You are an expert pharmaceutical analyst. Extract accurate information from documents. Only include information that is explicitly stated."
+        )
+
+        # Combine LLM extraction with source chunks
+        molecule_data = {
+            "name": extracted_data.get("name"),
+            "mechanism": extracted_data.get("mechanism_of_action"),
+            "target": extracted_data.get("target"),
+            "indication": extracted_data.get("indication"),
+            "phase": extracted_data.get("phase"),
+            "chemical_class": extracted_data.get("chemical_class"),
+            "route_of_administration": extracted_data.get("route_of_administration"),
+            "key_findings": extracted_data.get("key_findings", []),
+            "chunks": [
+                {
+                    "content": chunk["content"][:500],
+                    "section": chunk["metadata"].get("section_heading"),
+                    "page": chunk["metadata"].get("start_page"),
+                    "source": chunk["metadata"].get("source")
+                }
+                for chunk in top_chunks[:5]  # Include top 5 source chunks
+            ]
+        }
+
+        return {"molecule": molecule_data}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch molecule data: {str(e)}")
 
 
 @app.get("/projects/{project_id}/clinical_highlights")
 async def get_clinical_highlights(project_id: int, user = Depends(get_current_user)):
-    """Get clinical trial highlights for a project."""
-    # TODO: Implement clinical data extraction
-    return {"clinical_highlights": []}
+    """Get clinical trial highlights for a project from stored insights."""
+    try:
+        db = SessionLocal()
+
+        # Verify project belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            db.close()
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # First, try to get pre-extracted insights from database
+        insights = db.query(ProjectInsight).filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "clinical"
+        ).order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc()).all()
+
+        if insights:
+            # Return stored insights
+            clinical_highlights = []
+            for insight in insights:
+                metadata = insight.extra_data or {}
+                clinical_highlights.append({
+                    "id": insight.id,
+                    "content": insight.content,
+                    "title": insight.title,
+                    "trial_phase": metadata.get("trial_phase"),
+                    "endpoint": metadata.get("endpoint"),
+                    "result": metadata.get("result"),
+                    "statistical_significance": metadata.get("statistical_significance"),
+                    "patient_population": metadata.get("patient_population"),
+                    "source": metadata.get("source")
+                })
+            db.close()
+            return {"clinical_highlights": clinical_highlights}
+
+        # Fallback: on-demand extraction for older projects
+        db.close()
+
+        vectorizer = Vectorizer()
+        chroma_client = ChromaClient()
+
+        clinical_queries = [
+            "What were the primary and secondary endpoints of the clinical trial?",
+            "What efficacy results were observed in the clinical study?",
+            "What safety data and adverse events were reported?",
+        ]
+
+        clinical_chunks = []
+        seen_ids = set()
+
+        for query in clinical_queries:
+            results = chroma_client.search_by_text(
+                query_text=query,
+                vectorizer=vectorizer,
+                n_results=5,
+                where={"project_id": str(project_id)}
+            )
+
+            if results["ids"] and len(results["ids"]) > 0:
+                for i in range(len(results["ids"][0])):
+                    chunk_id = results["ids"][0][i]
+                    if chunk_id not in seen_ids:
+                        seen_ids.add(chunk_id)
+                        clinical_chunks.append({
+                            "content": results["documents"][0][i],
+                            "metadata": results["metadatas"][0][i],
+                            "distance": results["distances"][0][i]
+                        })
+
+        if not clinical_chunks:
+            return {"clinical_highlights": []}
+
+        clinical_chunks.sort(key=lambda x: x["distance"])
+        top_chunks = clinical_chunks[:15]
+
+        context = build_context_from_chunks(top_chunks)
+        llm = get_llm_client()
+        prompt = CLINICAL_EXTRACTION_PROMPT.format(context=context)
+
+        extracted_data = llm.generate_json(
+            prompt,
+            system_prompt="You are a clinical trials expert. Extract and summarize clinical information clearly. Transform raw data into readable insights."
+        )
+
+        highlights = extracted_data.get("highlights", [])
+        clinical_highlights = []
+
+        for idx, highlight in enumerate(highlights):
+            clinical_highlights.append({
+                "id": idx + 1,
+                "content": highlight.get("content", ""),
+                "title": highlight.get("title"),
+                "trial_phase": highlight.get("trial_phase"),
+                "endpoint": highlight.get("endpoint_type"),
+                "result": highlight.get("result"),
+                "statistical_significance": highlight.get("statistical_significance"),
+                "patient_population": highlight.get("patient_population"),
+                "source": top_chunks[0]["metadata"].get("source") if top_chunks else None
+            })
+
+        return {"clinical_highlights": clinical_highlights}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch clinical highlights: {str(e)}")
 
 
 @app.get("/projects/{project_id}/strategic_highlights")
 async def get_strategic_highlights(project_id: int, user = Depends(get_current_user)):
-    """Get strategic highlights for a project."""
-    # TODO: Implement strategic analysis
-    return {"strategic_highlights": []}
+    """Get strategic highlights for a project using RAG with LLM extraction."""
+    try:
+        db = SessionLocal()
+
+        # Verify project belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            db.close()
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Search for strategic-related chunks using semantic search
+        vectorizer = Vectorizer()
+        chroma_client = ChromaClient()
+
+        # Questions to find relevant strategic information
+        strategic_queries = [
+            "What is the market opportunity and commercial potential for this drug?",
+            "Who are the main competitors and what is the competitive differentiation?",
+            "What is the regulatory strategy and pathway to approval?",
+            "Are there any partnership or licensing opportunities mentioned?",
+            "What is the intellectual property and patent status?",
+            "What are the key commercial considerations and market access factors?"
+        ]
+
+        strategic_chunks = []
+        seen_ids = set()
+
+        for query in strategic_queries:
+            results = chroma_client.search_by_text(
+                query_text=query,
+                vectorizer=vectorizer,
+                n_results=5,
+                where={"project_id": str(project_id)}
+            )
+
+            if results["ids"] and len(results["ids"]) > 0:
+                for i in range(len(results["ids"][0])):
+                    chunk_id = results["ids"][0][i]
+                    if chunk_id not in seen_ids:
+                        seen_ids.add(chunk_id)
+                        strategic_chunks.append({
+                            "content": results["documents"][0][i],
+                            "metadata": results["metadatas"][0][i],
+                            "distance": results["distances"][0][i]
+                        })
+
+        db.close()
+
+        if not strategic_chunks:
+            return {"strategic_highlights": []}
+
+        # Sort by relevance and take top results
+        strategic_chunks.sort(key=lambda x: x["distance"])
+        top_chunks = strategic_chunks[:20]
+
+        # Build context for LLM
+        context = build_context_from_chunks(top_chunks)
+
+        # Use LLM to extract structured information
+        llm = get_llm_client()
+        prompt = STRATEGIC_EXTRACTION_PROMPT.format(context=context)
+
+        extracted_data = llm.generate_json(
+            prompt,
+            system_prompt="You are a biotech strategy consultant. Extract strategic business insights from documents. Focus on actionable intelligence for investment decisions."
+        )
+
+        # Format as strategic highlights
+        highlights = extracted_data.get("highlights", [])
+        strategic_highlights = []
+
+        for idx, highlight in enumerate(highlights):
+            strategic_highlights.append({
+                "id": idx + 1,
+                "content": highlight.get("content", ""),
+                "category": highlight.get("category", "General"),
+                "importance": highlight.get("importance", "Medium"),
+                "actionable_insight": highlight.get("actionable_insight"),
+                "source": top_chunks[0]["metadata"].get("source") if top_chunks else None
+            })
+
+        return {"strategic_highlights": strategic_highlights}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch strategic highlights: {str(e)}")
 
 
 @app.get("/projects/{project_id}/market_potential")
@@ -498,9 +965,100 @@ async def get_market_potential(project_id: int, user = Depends(get_current_user)
 
 @app.get("/projects/{project_id}/assets")
 async def get_asset_sections(project_id: int, user = Depends(get_current_user)):
-    """Get asset hub sections (clinical, regulatory, manufacturing, IP, commercial)."""
-    # TODO: Implement asset categorization from documents
-    return {"assets": []}
+    """Get asset hub sections from pre-extracted insights stored in database."""
+    try:
+        db = SessionLocal()
+
+        # Verify project belongs to user
+        project = db.query(Project).filter(
+            Project.id == project_id,
+            Project.user_id == user.id
+        ).first()
+
+        if not project:
+            db.close()
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Define category display info
+        category_info = {
+            "clinical": {
+                "name": "Clinical",
+                "description": "Clinical trial data, efficacy results, safety profiles, and patient outcomes"
+            },
+            "regulatory": {
+                "name": "Regulatory",
+                "description": "FDA/EMA submissions, approval status, regulatory pathways, and designations"
+            },
+            "manufacturing": {
+                "name": "Manufacturing & CMC",
+                "description": "Chemistry, manufacturing, controls, formulation, and production details"
+            },
+            "ip": {
+                "name": "Intellectual Property",
+                "description": "Patent landscape, exclusivity periods, and IP strategy"
+            },
+            "commercial": {
+                "name": "Commercial",
+                "description": "Market analysis, competitive landscape, pricing, and commercialization"
+            },
+            "strategic": {
+                "name": "Strategic",
+                "description": "Strategic insights, partnership opportunities, and market positioning"
+            },
+            "risk": {
+                "name": "Risk Analysis",
+                "description": "Identified risks, concerns, and mitigation strategies"
+            },
+        }
+
+        # Query pre-extracted insights from database
+        insights = db.query(ProjectInsight).filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category.in_(category_info.keys())
+        ).order_by(
+            ProjectInsight.category,
+            ProjectInsight.importance.desc(),
+            ProjectInsight.created_at.desc()
+        ).all()
+
+        db.close()
+
+        # Group insights by category
+        category_items = {}
+        for insight in insights:
+            cat = insight.category
+            if cat not in category_items:
+                category_items[cat] = []
+
+            metadata = insight.extra_data or {}
+            item = {
+                "id": insight.id,
+                "title": insight.title or f"{cat.title()} Finding",
+                "content": insight.content,
+                "source": metadata.get("source"),
+                "page": metadata.get("start_page"),
+                "importance": insight.importance or "medium",
+                "tags": metadata.get("tags", [])
+            }
+            category_items[cat].append(item)
+
+        # Build response with category metadata
+        assets = []
+        for cat_key, info in category_info.items():
+            if cat_key in category_items and category_items[cat_key]:
+                assets.append({
+                    "category": info["name"],
+                    "description": info["description"],
+                    "items": category_items[cat_key][:20],  # Limit to 20 items
+                    "total_count": len(category_items[cat_key])
+                })
+
+        return {"assets": assets}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch assets: {str(e)}")
 
 
 @app.get("/projects/{project_id}/metrics")

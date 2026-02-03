@@ -35,8 +35,8 @@ const App = () => (
             <Route path="/files" element={<ProtectedRoute><MyFiles /></ProtectedRoute>} />
             <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
             <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
-            <Route path="/project/molecule" element={<ProtectedRoute><MoleculeOverview /></ProtectedRoute>} />
-            <Route path="/project/assets" element={<ProtectedRoute><AssetHub /></ProtectedRoute>} />
+            <Route path="/projects/:projectId/molecule" element={<ProtectedRoute><MoleculeOverview /></ProtectedRoute>} />
+            <Route path="/projects/:projectId/assets" element={<ProtectedRoute><AssetHub /></ProtectedRoute>} />
             <Route path="/project/diligence" element={<ProtectedRoute><DiligenceOverview /></ProtectedRoute>} />
 
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}

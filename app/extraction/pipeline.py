@@ -18,8 +18,20 @@ from app.extraction.document_builder import DocumentBuilder
 from app.extraction.chunk.chunker import DocumentChunker
 from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
 from app.models.chroma_client import ChromaClient
-from app.db.schema import SessionLocal, Document, Chunk, ProjectFile
+from app.db.schema import SessionLocal, Document, Chunk, ProjectFile, ProjectInsight
 from app.config import EMBEDDING_MODEL
+from app.intelligence.llm_client import (
+    get_llm_client,
+    build_context_from_chunks,
+    MOLECULE_EXTRACTION_PROMPT,
+    CLINICAL_EXTRACTION_PROMPT,
+    STRATEGIC_EXTRACTION_PROMPT,
+    RISK_EXTRACTION_PROMPT,
+    REGULATORY_EXTRACTION_PROMPT,
+    MANUFACTURING_EXTRACTION_PROMPT,
+    IP_EXTRACTION_PROMPT,
+    COMMERCIAL_EXTRACTION_PROMPT,
+)
 
 # Load environment variables
 env_path = Path(__file__).parent.parent.parent / ".env"
@@ -59,6 +71,12 @@ class DocumentProcessor:
         if self.chroma_client is None:
             self.chroma_client = ChromaClient()
         return self.chroma_client
+
+    def _get_llm_client(self):
+        """Lazy load LLM client."""
+        if not hasattr(self, '_llm_client') or self._llm_client is None:
+            self._llm_client = get_llm_client()
+        return self._llm_client
 
     def _get_converter(self) -> DocumentConverter:
         """Lazy load Docling converter."""
@@ -265,6 +283,241 @@ class DocumentProcessor:
         finally:
             db.close()
 
+    def extract_insights(self, project_id: int, source_filename: str) -> Dict[str, int]:
+        """
+        Run LLM extraction for all categories and store insights in database.
+        This is called after document processing to extract structured insights.
+
+        Returns:
+            Dictionary with count of insights extracted per category
+        """
+        vectorizer = self._get_vectorizer()
+        chroma_client = self._get_chroma_client()
+        llm = self._get_llm_client()
+        db = SessionLocal()
+
+        # Define extraction categories with their queries and prompts
+        extraction_categories = {
+            "clinical": {
+                "insight_type": "highlight",
+                "queries": [
+                    "What are the clinical trial results and efficacy data?",
+                    "What safety data and adverse events were observed?",
+                    "What were the primary and secondary endpoints?",
+                ],
+                "prompt": CLINICAL_EXTRACTION_PROMPT,
+                "system_prompt": "You are a clinical trials expert. Extract and summarize clinical information clearly. Transform raw data into readable insights.",
+                "result_key": "highlights"
+            },
+            "regulatory": {
+                "insight_type": "finding",
+                "queries": [
+                    "What is the regulatory approval status and pathway?",
+                    "What regulatory designations does this drug have?",
+                    "What are the FDA or EMA submission plans?",
+                ],
+                "prompt": REGULATORY_EXTRACTION_PROMPT,
+                "system_prompt": "You are a pharmaceutical regulatory affairs expert. Extract and summarize regulatory information clearly.",
+                "result_key": "items"
+            },
+            "manufacturing": {
+                "insight_type": "finding",
+                "queries": [
+                    "What is the drug formulation and manufacturing process?",
+                    "What are the CMC specifications and quality controls?",
+                    "What is the stability data and shelf life?",
+                ],
+                "prompt": MANUFACTURING_EXTRACTION_PROMPT,
+                "system_prompt": "You are a pharmaceutical manufacturing expert. Extract and summarize CMC information clearly.",
+                "result_key": "items"
+            },
+            "ip": {
+                "insight_type": "finding",
+                "queries": [
+                    "What patents protect this drug and when do they expire?",
+                    "What regulatory exclusivity periods apply?",
+                    "What licensing agreements exist?",
+                ],
+                "prompt": IP_EXTRACTION_PROMPT,
+                "system_prompt": "You are a pharmaceutical IP expert. Extract and summarize intellectual property information clearly.",
+                "result_key": "items"
+            },
+            "commercial": {
+                "insight_type": "finding",
+                "queries": [
+                    "What is the target market size and opportunity?",
+                    "Who are the competitors and what is the differentiation?",
+                    "What is the pricing and reimbursement strategy?",
+                ],
+                "prompt": COMMERCIAL_EXTRACTION_PROMPT,
+                "system_prompt": "You are a pharmaceutical commercial strategy expert. Extract and summarize market information clearly.",
+                "result_key": "items"
+            },
+            "strategic": {
+                "insight_type": "highlight",
+                "queries": [
+                    "What are the key strategic considerations for this asset?",
+                    "What partnership or licensing opportunities exist?",
+                    "What is the competitive positioning?",
+                ],
+                "prompt": STRATEGIC_EXTRACTION_PROMPT,
+                "system_prompt": "You are a biotech strategy consultant. Extract strategic insights clearly.",
+                "result_key": "highlights"
+            },
+            "risk": {
+                "insight_type": "risk",
+                "queries": [
+                    "What are the safety risks and concerns?",
+                    "What regulatory or clinical risks exist?",
+                    "What competitive or commercial risks are present?",
+                ],
+                "prompt": RISK_EXTRACTION_PROMPT,
+                "system_prompt": "You are a pharmaceutical risk analyst. Identify and clearly describe risks.",
+                "result_key": "risks"
+            },
+            "molecule": {
+                "insight_type": "info",
+                "queries": [
+                    "What is the drug name and mechanism of action?",
+                    "What is the target and indication?",
+                    "What phase is the drug in development?",
+                ],
+                "prompt": MOLECULE_EXTRACTION_PROMPT,
+                "system_prompt": "You are a pharmaceutical analyst expert. Extract molecule/drug information clearly.",
+                "result_key": None  # Special handling for molecule
+            },
+        }
+
+        insights_count = {}
+
+        try:
+            for category, config in extraction_categories.items():
+                try:
+                    # Search for relevant chunks
+                    relevant_chunks = []
+                    seen_ids = set()
+
+                    for query in config["queries"]:
+                        try:
+                            results = chroma_client.search_by_text(
+                                query_text=query,
+                                vectorizer=vectorizer,
+                                n_results=5,
+                                where={"project_id": str(project_id)}
+                            )
+
+                            if results["ids"] and len(results["ids"]) > 0:
+                                for i in range(len(results["ids"][0])):
+                                    chunk_id = results["ids"][0][i]
+                                    if chunk_id not in seen_ids:
+                                        seen_ids.add(chunk_id)
+                                        relevant_chunks.append({
+                                            "content": results["documents"][0][i],
+                                            "metadata": results["metadatas"][0][i],
+                                            "distance": results["distances"][0][i]
+                                        })
+                        except Exception as e:
+                            print(f"Search error for {category}: {e}")
+                            continue
+
+                    if not relevant_chunks:
+                        insights_count[category] = 0
+                        continue
+
+                    # Sort by relevance and take top chunks
+                    relevant_chunks.sort(key=lambda x: x["distance"])
+                    top_chunks = relevant_chunks[:15]
+
+                    # Build context
+                    context = build_context_from_chunks(top_chunks)
+
+                    # Run LLM extraction
+                    prompt = config["prompt"].format(context=context)
+                    extracted_data = llm.generate_json(prompt, system_prompt=config["system_prompt"])
+
+                    # Handle molecule specially (single object, not array)
+                    if category == "molecule":
+                        if extracted_data and extracted_data.get("name"):
+                            # Store molecule info as a single insight
+                            insight = ProjectInsight(
+                                project_id=project_id,
+                                category="molecule",
+                                insight_type="info",
+                                title=extracted_data.get("name", "Drug Information"),
+                                content=f"Mechanism: {extracted_data.get('mechanism_of_action', 'Not specified')}. "
+                                        f"Target: {extracted_data.get('target', 'Not specified')}. "
+                                        f"Indication: {extracted_data.get('indication', 'Not specified')}.",
+                                importance="high",
+                                extra_data={
+                                    "name": extracted_data.get("name"),
+                                    "mechanism": extracted_data.get("mechanism_of_action"),
+                                    "target": extracted_data.get("target"),
+                                    "indication": extracted_data.get("indication"),
+                                    "phase": extracted_data.get("phase"),
+                                    "chemical_class": extracted_data.get("chemical_class"),
+                                    "route_of_administration": extracted_data.get("route_of_administration"),
+                                    "key_findings": extracted_data.get("key_findings", []),
+                                    "source": source_filename,
+                                }
+                            )
+                            db.add(insight)
+                            insights_count[category] = 1
+                        else:
+                            insights_count[category] = 0
+                        continue
+
+                    # Get items from extracted data
+                    items = extracted_data.get(config["result_key"], [])
+
+                    # Store each item as an insight
+                    count = 0
+                    for item in items[:10]:  # Limit to 10 per category
+                        content = item.get("content", item.get("description", ""))
+                        if not content:
+                            continue
+
+                        title = item.get("title", item.get("category", f"{category.title()} Finding"))
+
+                        insight = ProjectInsight(
+                            project_id=project_id,
+                            category=category,
+                            insight_type=config["insight_type"],
+                            title=title[:500] if title else None,
+                            content=content,
+                            importance=item.get("importance", item.get("severity", "medium")).lower(),
+                            extra_data={
+                                "source": source_filename,
+                                "trial_phase": item.get("trial_phase"),
+                                "endpoint": item.get("endpoint_type"),
+                                "result": item.get("result"),
+                                "statistical_significance": item.get("statistical_significance"),
+                                "patient_population": item.get("patient_population"),
+                                "evidence": item.get("evidence"),
+                                "mitigation": item.get("mitigation"),
+                                "actionable_insight": item.get("actionable_insight"),
+                                "tags": item.get("tags", []),
+                            }
+                        )
+                        db.add(insight)
+                        count += 1
+
+                    insights_count[category] = count
+
+                except Exception as e:
+                    print(f"LLM extraction error for {category}: {e}")
+                    insights_count[category] = 0
+
+            db.commit()
+            return insights_count
+
+        except Exception as e:
+            print(f"Error in extract_insights: {e}")
+            db.rollback()
+            return insights_count
+
+        finally:
+            db.close()
+
     def process_file(self, project_file_id: int, project_id: int) -> Dict[str, Any]:
         """
         Process a single file through the full pipeline.
@@ -343,6 +596,17 @@ class DocumentProcessor:
                     self._update_file_status(db, project_file_id, "failed", f"Vectorization failed: {str(e)}")
                     return {"success": False, "error": f"Vectorization failed: {str(e)}"}
 
+                # Step 6: Extract insights using LLM
+                insights_count = {}
+                try:
+                    print(f"Starting LLM insight extraction for project {project_id}...")
+                    insights_count = self.extract_insights(project_id, project_file.filename)
+                    print(f"LLM extraction complete: {insights_count}")
+                except Exception as e:
+                    # Don't fail the whole pipeline if LLM extraction fails
+                    print(f"Warning: LLM extraction failed (non-fatal): {e}")
+                    insights_count = {"error": str(e)}
+
                 # Update status to completed
                 self._update_file_status(db, project_file_id, "completed")
 
@@ -350,6 +614,7 @@ class DocumentProcessor:
                     "success": True,
                     "document_id": doc.id,
                     "chunk_count": chunk_count,
+                    "insights_count": insights_count,
                     "summary": chunked_data.get("summary", {})
                 }
 

@@ -11,9 +11,12 @@ import {
   Loader2,
   Clock,
   Lightbulb,
+  Beaker,
+  FolderOpen,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useProject, useKeyFindings, useFileUpload, useFileStatus } from "@/hooks/useProjects";
+import { useProject, useKeyFindings, useFileUpload, useFileStatus, useFileDelete } from "@/hooks/useProjects";
 import { ProjectFile } from "@/lib/api";
 
 function FileStatusBadge({ status }: { status: ProjectFile["status"] }) {
@@ -52,9 +55,13 @@ function FileStatusBadge({ status }: { status: ProjectFile["status"] }) {
 function FileCard({
   file,
   projectId,
+  onDelete,
+  isDeleting,
 }: {
   file: ProjectFile;
   projectId: number;
+  onDelete: (fileId: number) => void;
+  isDeleting: boolean;
 }) {
   const { fileStatus } = useFileStatus(
     projectId,
@@ -66,7 +73,7 @@ function FileCard({
   const currentFile = fileStatus ?? file;
 
   return (
-    <div className="flex items-center justify-between p-4 rounded-lg bg-secondary/30 border border-border/50">
+    <div className="flex items-center justify-between p-4 rounded-lg bg-secondary/30 border border-border/50 group">
       <div className="flex items-center gap-3">
         <FileText className="w-8 h-8 text-muted-foreground" />
         <div>
@@ -79,13 +86,29 @@ function FileCard({
           </p>
         </div>
       </div>
-      <div className="flex flex-col items-end gap-1">
-        <FileStatusBadge status={currentStatus} />
-        {currentFile.error_message && (
-          <p className="text-xs text-red-400 max-w-[200px] truncate" title={currentFile.error_message}>
-            {currentFile.error_message}
-          </p>
-        )}
+      <div className="flex items-center gap-3">
+        <div className="flex flex-col items-end gap-1">
+          <FileStatusBadge status={currentStatus} />
+          {currentFile.error_message && (
+            <p className="text-xs text-red-400 max-w-[200px] truncate" title={currentFile.error_message}>
+              {currentFile.error_message}
+            </p>
+          )}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
+          onClick={() => onDelete(file.id)}
+          disabled={isDeleting || currentStatus === "processing"}
+          title="Delete file"
+        >
+          {isDeleting ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Trash2 className="w-4 h-4" />
+          )}
+        </Button>
       </div>
     </div>
   );
@@ -215,6 +238,24 @@ export default function ProjectDetail() {
                   {project.description}
                 </p>
               )}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                className="gap-2"
+                onClick={() => navigate(`/projects/${numericProjectId}/molecule`)}
+              >
+                <Beaker className="w-4 h-4" />
+                Molecule Overview
+              </Button>
+              <Button
+                variant="outline"
+                className="gap-2"
+                onClick={() => navigate(`/projects/${numericProjectId}/assets`)}
+              >
+                <FolderOpen className="w-4 h-4" />
+                Asset Hub
+              </Button>
             </div>
           </div>
         </div>

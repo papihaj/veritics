@@ -63,6 +63,25 @@ class Extraction(Base):
     citations = Column(JSON)
     extracted_at = Column(DateTime, default=datetime.utcnow)
 
+
+class ProjectInsight(Base):
+    """LLM-extracted insights for a project, organized by category."""
+    __tablename__ = "project_insights"
+
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    category = Column(String(50), nullable=False)  # clinical, regulatory, manufacturing, ip, commercial, molecule, risk, strategic
+    insight_type = Column(String(50), nullable=False)  # highlight, finding, risk, info
+    title = Column(String(500), nullable=True)
+    content = Column(Text, nullable=False)
+    importance = Column(String(20), default="medium")  # high, medium, low
+    extra_data = Column(JSON, nullable=True)  # Additional structured data (source, page, tags, etc.)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    project = relationship("Project")
+
 class Chunk(Base):
     __tablename__ = "chunks"
     id = Column(Integer, primary_key=True)

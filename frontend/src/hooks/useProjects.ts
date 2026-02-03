@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { projectsApi, Project, ProjectDetail, KeyFinding, CreateProjectRequest } from '@/lib/api';
+import { projectsApi, Project, ProjectDetail, KeyFinding, MoleculeData, ClinicalHighlight, StrategicHighlight, Risk, CreateProjectRequest, AssetSection } from '@/lib/api';
 
 export function useProjects() {
   const queryClient = useQueryClient();
@@ -85,6 +85,26 @@ export function useFileUpload(projectId: number) {
   };
 }
 
+export function useFileDelete(projectId: number) {
+  const queryClient = useQueryClient();
+
+  const deleteMutation = useMutation({
+    mutationFn: (fileId: number) => projectsApi.deleteFile(projectId, fileId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      queryClient.invalidateQueries({ queryKey: ['keyFindings', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['assets', projectId] });
+    },
+  });
+
+  return {
+    deleteFile: deleteMutation.mutateAsync,
+    isDeleting: deleteMutation.isPending,
+    deleteError: deleteMutation.error,
+  };
+}
+
 export function useFileStatus(projectId: number, fileId: number | null, enabled = true) {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['fileStatus', projectId, fileId],
@@ -105,6 +125,101 @@ export function useFileStatus(projectId: number, fileId: number | null, enabled 
 
   return {
     fileStatus: data,
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+export function useMoleculeData(projectId: number | null) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['moleculeData', projectId],
+    queryFn: async () => {
+      if (!projectId) return null;
+      const response = await projectsApi.getMoleculeData(projectId);
+      return response.molecule;
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    moleculeData: data,
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+export function useClinicalHighlights(projectId: number | null) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['clinicalHighlights', projectId],
+    queryFn: async () => {
+      if (!projectId) return [];
+      const response = await projectsApi.getClinicalHighlights(projectId);
+      return response.clinical_highlights;
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    clinicalHighlights: data ?? [],
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+export function useStrategicHighlights(projectId: number | null) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['strategicHighlights', projectId],
+    queryFn: async () => {
+      if (!projectId) return [];
+      const response = await projectsApi.getStrategicHighlights(projectId);
+      return response.strategic_highlights;
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    strategicHighlights: data ?? [],
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+export function useRisks(projectId: number | null) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['risks', projectId],
+    queryFn: async () => {
+      if (!projectId) return [];
+      const response = await projectsApi.getRisks(projectId);
+      return response.risks;
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    risks: data ?? [],
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+export function useAssets(projectId: number | null) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['assets', projectId],
+    queryFn: async () => {
+      if (!projectId) return [];
+      const response = await projectsApi.getAssets(projectId);
+      return response.assets;
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    assets: data ?? [],
     isLoading,
     error,
     refetch,

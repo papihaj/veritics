@@ -185,9 +185,75 @@ export interface KeyFinding {
   source: string | null;
 }
 
+export interface MoleculeData {
+  name?: string;
+  mechanism?: string;
+  target?: string;
+  indication?: string;
+  phase?: string;
+  chemical_class?: string;
+  route_of_administration?: string;
+  key_findings?: string[];
+  chunks?: Array<{
+    content: string;
+    section?: string;
+    page?: number;
+    source?: string;
+  }>;
+}
+
+export interface ClinicalHighlight {
+  id: number;
+  content: string;
+  title?: string;
+  trial_phase?: string;
+  endpoint?: string;
+  result?: string;
+  statistical_significance?: string;
+  patient_population?: string;
+  source?: string;
+}
+
+export interface StrategicHighlight {
+  id: number;
+  content: string;
+  category?: string;
+  importance?: string;
+  actionable_insight?: string;
+  source?: string;
+}
+
+export interface Risk {
+  id: number;
+  content: string;
+  category?: string;
+  severity?: string;
+  evidence?: string;
+  mitigation?: string;
+  source?: string;
+  page?: number;
+}
+
 export interface CreateProjectRequest {
   name: string;
   description?: string;
+}
+
+export interface AssetItem {
+  id: number;
+  title: string;
+  content: string;
+  source?: string;
+  page?: number;
+  importance?: 'high' | 'medium' | 'low';
+  tags?: string[];
+}
+
+export interface AssetSection {
+  category: string;
+  description: string;
+  items: AssetItem[];
+  icon?: string;
 }
 
 // Projects API
@@ -232,8 +298,50 @@ export const projectsApi = {
     return response.json();
   },
 
+  async deleteFile(projectId: number, fileId: number): Promise<{ message: string; file_id: number }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}`, {
+      method: 'DELETE',
+    });
+    return response.json();
+  },
+
   async getKeyFindings(projectId: number): Promise<{ key_findings: KeyFinding[] }> {
     const response = await fetchWithAuth(`/projects/${projectId}/key_findings`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getMoleculeData(projectId: number): Promise<{ molecule: MoleculeData | null }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/molecule`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getClinicalHighlights(projectId: number): Promise<{ clinical_highlights: ClinicalHighlight[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/clinical_highlights`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getStrategicHighlights(projectId: number): Promise<{ strategic_highlights: StrategicHighlight[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/strategic_highlights`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getRisks(projectId: number): Promise<{ risks: Risk[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/risks`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getAssets(projectId: number): Promise<{ assets: AssetSection[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/assets`, {
       method: 'GET',
     });
     return response.json();
