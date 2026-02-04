@@ -3,31 +3,26 @@ Document processing pipeline for automatic document ingestion.
 Orchestrates: S3 download -> Docling parsing -> Chunking -> Vectorization -> Storage
 """
 
-import os
-import json
 import logging
+import os
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional
+
 import boto3
+from docling.document_converter import DocumentConverter
 from dotenv import load_dotenv
 
-# Configure logging for pipeline
-logger = logging.getLogger(__name__)
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-)
-
-from docling.document_converter import DocumentConverter
-
-from app.extraction.document_builder import DocumentBuilder
-from app.extraction.chunk.chunker import DocumentChunker
-from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
-from app.models.chroma_client import ChromaClient
+from app.core.config import CREDIBLE_SOURCES, ALLOW_UNVERIFIED_COMPETITIVE_SOURCES, EMBEDDING_MODEL
 from app.db.schema import SessionLocal, Document, Chunk, ProjectFile, ProjectInsight
-from app.core.config import EMBEDDING_MODEL
+from app.extraction.chunk.chunker import DocumentChunker
+from app.extraction.document_builder import DocumentBuilder
+from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
+from app.intelligence.grounding import (
+    filter_grounded_items,
+    build_chunk_lookup,
+)
 from app.intelligence.llm_client import (
     get_llm_client,
     build_context_from_chunks,
@@ -40,12 +35,14 @@ from app.intelligence.llm_client import (
     IP_EXTRACTION_PROMPT,
     COMMERCIAL_EXTRACTION_PROMPT,
 )
-from app.intelligence.grounding import (
-    filter_grounded_items,
-    build_chunk_lookup,
-    evidence_quotes_supported,
+from app.models.chroma_client import ChromaClient
+
+# Configure logging for pipeline
+logger = logging.getLogger(__name__)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
-from app.core.config import CREDIBLE_SOURCES, ALLOW_UNVERIFIED_COMPETITIVE_SOURCES
 
 # Load environment variables
 env_path = Path(__file__).parent.parent.parent / ".env"
