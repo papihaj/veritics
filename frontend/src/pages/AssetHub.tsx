@@ -705,6 +705,34 @@ export default function AssetHub() {
     new Set(["Clinical"])
   );
 
+  // PDF Viewer state
+  const [pdfViewerOpen, setPdfViewerOpen] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfPage, setPdfPage] = useState(1);
+  const [pdfTitle, setPdfTitle] = useState("");
+  const [pdfLoading, setPdfLoading] = useState(false);
+
+  // Handle clicking on a source reference
+  const handleSourceClick = async (source: string, page?: number) => {
+    if (!numericProjectId || !source) return;
+
+    setPdfLoading(true);
+    setPdfTitle(source);
+    setPdfPage(page || 1);
+
+    try {
+      const result = await projectsApi.getSourceUrl(numericProjectId, source);
+      setPdfUrl(result.url);
+      setPdfViewerOpen(true);
+    } catch (error) {
+      console.error("Failed to get source URL:", error);
+      // Fallback: try to open in new tab if we have a direct URL
+      alert(`Could not load PDF: ${source}`);
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
   const isLoading =
     projectLoading ||
     assetsLoading ||
@@ -770,6 +798,28 @@ export default function AssetHub() {
 
   return (
     <AppLayout projectName={project.name}>
+      {/* PDF Viewer Modal */}
+      <PDFViewer
+        isOpen={pdfViewerOpen}
+        onClose={() => {
+          setPdfViewerOpen(false);
+          setPdfUrl(null);
+        }}
+        pdfUrl={pdfUrl}
+        initialPage={pdfPage}
+        title={pdfTitle}
+      />
+
+      {/* Loading overlay for PDF fetch */}
+      {pdfLoading && (
+        <div className="fixed inset-0 bg-black/20 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-4 flex items-center gap-3 shadow-lg">
+            <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+            <span>Loading document...</span>
+          </div>
+        </div>
+      )}
+
       <div className="flex gap-8">
         {/* Left Navigation */}
         <ProjectSidebar />
@@ -822,6 +872,7 @@ export default function AssetHub() {
                   data={data}
                   isExpanded={expandedSections.has(data.category)}
                   onToggle={() => toggleSection(data.category)}
+                  onSourceClick={handleSourceClick}
                 />
               ))}
             </div>
