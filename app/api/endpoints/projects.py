@@ -2,7 +2,7 @@ from fastapi import APIRouter, UploadFile, HTTPException, Depends, BackgroundTas
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user
-from app.schemas import ProjectCreate
+from app.schemas import ProjectCreate, ProjectUpdate
 from app.services.s3_service import upload_file as s3_upload
 from app.services import project_service, rag_service
 from app.extraction.pipeline import process_document_async
@@ -53,6 +53,37 @@ async def get_project(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch project: {str(e)}")
+
+
+@router.patch("/projects/{project_id}")
+async def update_project(
+    project_id: int,
+    project_update: ProjectUpdate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Update a project's name, description, status, or team members."""
+    try:
+        team_members_data = None
+        if project_update.team_members is not None:
+            team_members_data = [tm.model_dump() for tm in project_update.team_members]
+
+        updated = project_service.update_project(
+            db,
+            project_id,
+            user.id,
+            name=project_update.name,
+            description=project_update.description,
+            status=project_update.status,
+            team_members=team_members_data,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return updated
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update project: {str(e)}")
 
 
 # ── Project-file management ───────────────────────────────────────────────

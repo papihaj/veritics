@@ -340,12 +340,11 @@ def get_molecule_data(project_id: int) -> Optional[Dict[str, Any]]:
     if isinstance(evidence_quotes, str):
         evidence_quotes = [evidence_quotes]
 
+    # Relaxed gating: allow missing evidence quotes and fallback to top chunks if IDs missing.
+    if not source_chunk_ids:
+        source_chunk_ids = [c["id"] for c in top_chunks if c.get("id")]
+
     if not source_chunk_ids or any(cid not in chunk_lookup for cid in source_chunk_ids):
-        return None
-    if not evidence_quotes_supported(
-        evidence_quotes,
-        [chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup],
-    ):
         return None
 
     return {

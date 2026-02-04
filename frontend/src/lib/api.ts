@@ -230,10 +230,19 @@ export const healthApi = {
 };
 
 // Project types
+export interface TeamMember {
+  name: string;
+  initials: string;
+  email?: string;
+}
+
 export interface Project {
   id: number;
   name: string;
   description: string | null;
+  status: 'active' | 'review' | 'completed';
+  team_members: TeamMember[];
+  phase: string | null;
   created_at: string;
   updated_at?: string;
   file_count: number;
@@ -251,6 +260,13 @@ export interface ProjectFile {
 
 export interface ProjectDetail extends Omit<Project, 'file_count'> {
   files: ProjectFile[];
+}
+
+export interface UpdateProjectRequest {
+  name?: string;
+  description?: string;
+  status?: 'active' | 'review' | 'completed';
+  team_members?: TeamMember[];
 }
 
 export interface KeyFinding {
@@ -353,6 +369,14 @@ export const projectsApi = {
   async get(projectId: number): Promise<{ project: ProjectDetail }> {
     const response = await fetchWithAuth(`/projects/${projectId}`, {
       method: 'GET',
+    });
+    return response.json();
+  },
+
+  async update(projectId: number, data: UpdateProjectRequest): Promise<Project> {
+    const response = await fetchWithAuth(`/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
     });
     return response.json();
   },

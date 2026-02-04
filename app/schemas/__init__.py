@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List, Literal
 from datetime import datetime
 
 
@@ -8,16 +8,35 @@ class AuthRequest(BaseModel):
     password: str
 
 
+class TeamMember(BaseModel):
+    name: str
+    initials: str
+    email: Optional[str] = None
+
+
 class ProjectCreate(BaseModel):
     name: str
     description: Optional[str] = None
+    status: Optional[Literal["active", "review", "completed"]] = "active"
+    team_members: Optional[List[TeamMember]] = None
+
+
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    status: Optional[Literal["active", "review", "completed"]] = None
+    team_members: Optional[List[TeamMember]] = None
 
 
 class ProjectResponse(BaseModel):
     id: int
     name: str
     description: Optional[str]
+    status: str = "active"
+    team_members: List[TeamMember] = []
+    phase: Optional[str] = None
     created_at: datetime
+    updated_at: Optional[datetime] = None
     file_count: int = 0
 
 

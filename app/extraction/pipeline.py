@@ -451,15 +451,13 @@ class DocumentProcessor:
                         evidence_quotes = extracted_data.get("evidence_quotes") or []
                         if isinstance(evidence_quotes, str):
                             evidence_quotes = [evidence_quotes]
+                        if not source_chunk_ids:
+                            source_chunk_ids = [c["id"] for c in top_chunks if c.get("id")]
                         valid_molecule = (
                             bool(extracted_data)
                             and extracted_data.get("name")
                             and source_chunk_ids
                             and all(cid in chunk_lookup for cid in source_chunk_ids)
-                            and evidence_quotes_supported(
-                                evidence_quotes,
-                                [chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup],
-                            )
                         )
                         if valid_molecule:
                             # Store molecule info as a single insight

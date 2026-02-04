@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 
-from app.db.schema import Project, ProjectFile, Document, Chunk
+from app.db.schema import Project, ProjectFile, Document, Chunk, ProjectInsight
 from app.models.chroma_client import ChromaClient
 from app.services.s3_service import delete_file as s3_delete
 
@@ -15,26 +15,43 @@ def create_project(db: Session, user_id: str, name: str, description: str = None
         "id": project.id,
         "name": project.name,
         "description": project.description,
+        "status": project.status,
+        "team_members": project.team_members or [],
         "created_at": project.created_at,
     }
 
 
 def get_projects(db: Session, user_id: str):
-    """Get all projects for a user with file counts."""
+    """Get all projects for a user with file counts and molecule phase."""
     projects = db.query(Project).filter(Project.user_id == user_id).all()
-    return [
-        {
+    result = []
+
+    for proj in projects:
+        # Get molecule phase from project insights if available
+        phase = None
+        molecule_insight = db.query(ProjectInsight).filter(
+            ProjectInsight.project_id == proj.id,
+            ProjectInsight.category == "molecule"
+        ).first()
+
+        if molecule_insight and molecule_insight.extra_data:
+            phase = molecule_insight.extra_data.get("phase")
+
+        result.append({
             "id": proj.id,
             "name": proj.name,
             "description": proj.description,
+            "status": proj.status or "active",
+            "team_members": proj.team_members or [],
+            "phase": phase,
             "created_at": proj.created_at,
             "updated_at": proj.updated_at,
             "file_count": db.query(ProjectFile)
             .filter(ProjectFile.project_id == proj.id)
             .count(),
-        }
-        for proj in projects
-    ]
+        })
+
+    return result
 
 
 def get_project_with_files(db: Session, project_id: int, user_id: str):
@@ -49,10 +66,23 @@ def get_project_with_files(db: Session, project_id: int, user_id: str):
 
     files = db.query(ProjectFile).filter(ProjectFile.project_id == project_id).all()
 
+    # Get molecule phase from project insights if available
+    phase = None
+    molecule_insight = db.query(ProjectInsight).filter(
+        ProjectInsight.project_id == project_id,
+        ProjectInsight.category == "molecule"
+    ).first()
+
+    if molecule_insight and molecule_insight.extra_data:
+        phase = molecule_insight.extra_data.get("phase")
+
     return {
         "id": project.id,
         "name": project.name,
         "description": project.description,
+        "status": project.status or "active",
+        "team_members": project.team_members or [],
+        "phase": phase,
         "created_at": project.created_at,
         "updated_at": project.updated_at,
         "files": [
@@ -77,6 +107,58 @@ def verify_project_ownership(db: Session, project_id: int, user_id: str) -> bool
         .first()
         is not None
     )
+
+
+def update_project(
+    db: Session,
+    project_id: int,
+    user_id: str,
+    name: str = None,
+    description: str = None,
+    status: str = None,
+    team_members: list = None,
+):
+    """Update a project's fields. Returns None if not found or not owned."""
+    project = db.query(Project).filter(
+        Project.id == project_id,
+        Project.user_id == user_id,
+    ).first()
+
+    if not project:
+        return None
+
+    if name is not None:
+        project.name = name
+    if description is not None:
+        project.description = description
+    if status is not None:
+        project.status = status
+    if team_members is not None:
+        project.team_members = team_members
+
+    db.commit()
+    db.refresh(project)
+
+    # Get molecule phase from project insights if available
+    phase = None
+    molecule_insight = db.query(ProjectInsight).filter(
+        ProjectInsight.project_id == project_id,
+        ProjectInsight.category == "molecule"
+    ).first()
+
+    if molecule_insight and molecule_insight.extra_data:
+        phase = molecule_insight.extra_data.get("phase")
+
+    return {
+        "id": project.id,
+        "name": project.name,
+        "description": project.description,
+        "status": project.status or "active",
+        "team_members": project.team_members or [],
+        "phase": phase,
+        "created_at": project.created_at,
+        "updated_at": project.updated_at,
+    }
 
 
 def create_project_file(db: Session, project_id: int, filename: str, s3_key: str):

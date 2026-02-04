@@ -15,6 +15,8 @@ class Project(Base):
     user_id = Column(String(255), nullable=False)
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
+    status = Column(String(20), default="active")  # active, review, completed
+    team_members = Column(JSON, nullable=True)  # List of team member objects [{name, initials, email}]
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
