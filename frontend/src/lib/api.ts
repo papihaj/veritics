@@ -4,6 +4,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 // Token management
 const TOKEN_KEY = 'auth_token';
+const REFRESH_TOKEN_KEY = 'refresh_token';
 
 export const getToken = (): string | null => {
   return localStorage.getItem(TOKEN_KEY);
@@ -13,8 +14,17 @@ export const setToken = (token: string): void => {
   localStorage.setItem(TOKEN_KEY, token);
 };
 
+export const getRefreshToken = (): string | null => {
+  return localStorage.getItem(REFRESH_TOKEN_KEY);
+};
+
+export const setRefreshToken = (token: string): void => {
+  localStorage.setItem(REFRESH_TOKEN_KEY, token);
+};
+
 export const removeToken = (): void => {
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
 };
 
 // API error class
@@ -25,10 +35,61 @@ export class ApiError extends Error {
   }
 }
 
-// Base fetch wrapper with auth
+// Track if we're currently refreshing to prevent multiple refresh calls
+let isRefreshing = false;
+let refreshPromise: Promise<boolean> | null = null;
+
+// Attempt to refresh the access token
+async function tryRefreshToken(): Promise<boolean> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) {
+    return false;
+  }
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+
+    if (!response.ok) {
+      removeToken();
+      return false;
+    }
+
+    const data = await response.json();
+    setToken(data.access_token);
+    if (data.refresh_token) {
+      setRefreshToken(data.refresh_token);
+    }
+    return true;
+  } catch {
+    removeToken();
+    return false;
+  }
+}
+
+// Coordinate refresh attempts to prevent race conditions
+async function refreshTokenIfNeeded(): Promise<boolean> {
+  if (isRefreshing && refreshPromise) {
+    return refreshPromise;
+  }
+
+  isRefreshing = true;
+  refreshPromise = tryRefreshToken().finally(() => {
+    isRefreshing = false;
+    refreshPromise = null;
+  });
+
+  return refreshPromise;
+}
+
+// Base fetch wrapper with auth and automatic token refresh
 async function fetchWithAuth(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  isRetry = false
 ): Promise<Response> {
   const token = getToken();
 
@@ -50,6 +111,17 @@ async function fetchWithAuth(
     headers,
   });
 
+  // If 401 and not already retrying, attempt token refresh
+  if (response.status === 401 && !isRetry) {
+    const refreshed = await refreshTokenIfNeeded();
+    if (refreshed) {
+      // Retry the original request with the new token
+      return fetchWithAuth(endpoint, options, true);
+    }
+    // Refresh failed, throw the error
+    throw new ApiError(401, 'Session expired. Please log in again.');
+  }
+
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ detail: 'An error occurred' }));
     throw new ApiError(response.status, errorData.detail || 'An error occurred');
@@ -66,7 +138,9 @@ export interface LoginRequest {
 
 export interface LoginResponse {
   access_token: string;
+  refresh_token: string;
   token_type: string;
+  expires_in: number;
 }
 
 export interface SignupRequest {
@@ -106,6 +180,9 @@ export const authApi = {
     const result = await response.json();
     if (result.access_token) {
       setToken(result.access_token);
+    }
+    if (result.refresh_token) {
+      setRefreshToken(result.refresh_token);
     }
     return result;
   },

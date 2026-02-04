@@ -1,6 +1,8 @@
 from typing import List, Dict, Any, Optional
 
-from app.db.schema import SessionLocal, Chunk, ProjectInsight
+from sqlalchemy.orm import Session
+
+from app.db.schema import Chunk, ProjectInsight
 from app.extraction.vectorizer import Vectorizer
 from app.models.chroma_client import ChromaClient
 from app.intelligence.llm_client import (
@@ -89,59 +91,51 @@ def _search_chunks(
 # ---------------------------------------------------------------------------
 # Public API – one function per analysis endpoint
 # ---------------------------------------------------------------------------
-def get_key_findings(project_id: int) -> List[Dict[str, Any]]:
+def get_key_findings(db: Session, project_id: int) -> List[Dict[str, Any]]:
     """Return key-finding chunks for a project."""
-    db = SessionLocal()
-    try:
-        chunks = db.query(Chunk).filter(
-            Chunk.project_id == project_id,
-            Chunk.is_key_finding == True,  # noqa: E712
-        ).all()
+    chunks = db.query(Chunk).filter(
+        Chunk.project_id == project_id,
+        Chunk.is_key_finding == True,  # noqa: E712
+    ).all()
 
+    return [
+        {
+            "id": c.id,
+            "content": c.content,
+            "chunk_type": c.chunk_type,
+            "section_heading": (c.chunk_metadata or {}).get("section_heading"),
+            "page": (c.chunk_metadata or {}).get("start_page"),
+            "source": (c.chunk_metadata or {}).get("source"),
+        }
+        for c in chunks
+    ]
+
+
+def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
+    """Return risks from stored insights, falling back to on-demand RAG extraction."""
+    insights = (
+        db.query(ProjectInsight)
+        .filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "risk",
+        )
+        .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
+        .all()
+    )
+
+    if insights:
         return [
             {
-                "id": c.id,
-                "content": c.content,
-                "chunk_type": c.chunk_type,
-                "section_heading": (c.chunk_metadata or {}).get("section_heading"),
-                "page": (c.chunk_metadata or {}).get("start_page"),
-                "source": (c.chunk_metadata or {}).get("source"),
+                "id": ins.id,
+                "content": ins.content,
+                "category": ins.title or "General",
+                "severity": (ins.importance or "medium").title(),
+                "evidence": (ins.extra_data or {}).get("evidence"),
+                "mitigation": (ins.extra_data or {}).get("mitigation"),
+                "source": (ins.extra_data or {}).get("source"),
             }
-            for c in chunks
+            for ins in insights
         ]
-    finally:
-        db.close()
-
-
-def get_risks(project_id: int) -> List[Dict[str, Any]]:
-    """Return risks from stored insights, falling back to on-demand RAG extraction."""
-    db = SessionLocal()
-    try:
-        insights = (
-            db.query(ProjectInsight)
-            .filter(
-                ProjectInsight.project_id == project_id,
-                ProjectInsight.category == "risk",
-            )
-            .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
-            .all()
-        )
-
-        if insights:
-            return [
-                {
-                    "id": ins.id,
-                    "content": ins.content,
-                    "category": ins.title or "General",
-                    "severity": (ins.importance or "medium").title(),
-                    "evidence": (ins.extra_data or {}).get("evidence"),
-                    "mitigation": (ins.extra_data or {}).get("mitigation"),
-                    "source": (ins.extra_data or {}).get("source"),
-                }
-                for ins in insights
-            ]
-    finally:
-        db.close()
 
     # --- fallback: on-demand RAG extraction ---
     vectorizer = Vectorizer()
@@ -238,37 +232,33 @@ def get_molecule_data(project_id: int) -> Optional[Dict[str, Any]]:
     }
 
 
-def get_clinical_highlights(project_id: int) -> List[Dict[str, Any]]:
+def get_clinical_highlights(db: Session, project_id: int) -> List[Dict[str, Any]]:
     """Return clinical highlights from stored insights, falling back to on-demand RAG."""
-    db = SessionLocal()
-    try:
-        insights = (
-            db.query(ProjectInsight)
-            .filter(
-                ProjectInsight.project_id == project_id,
-                ProjectInsight.category == "clinical",
-            )
-            .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
-            .all()
+    insights = (
+        db.query(ProjectInsight)
+        .filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "clinical",
         )
+        .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
+        .all()
+    )
 
-        if insights:
-            return [
-                {
-                    "id": ins.id,
-                    "content": ins.content,
-                    "title": ins.title,
-                    "trial_phase": (ins.extra_data or {}).get("trial_phase"),
-                    "endpoint": (ins.extra_data or {}).get("endpoint"),
-                    "result": (ins.extra_data or {}).get("result"),
-                    "statistical_significance": (ins.extra_data or {}).get("statistical_significance"),
-                    "patient_population": (ins.extra_data or {}).get("patient_population"),
-                    "source": (ins.extra_data or {}).get("source"),
-                }
-                for ins in insights
-            ]
-    finally:
-        db.close()
+    if insights:
+        return [
+            {
+                "id": ins.id,
+                "content": ins.content,
+                "title": ins.title,
+                "trial_phase": (ins.extra_data or {}).get("trial_phase"),
+                "endpoint": (ins.extra_data or {}).get("endpoint"),
+                "result": (ins.extra_data or {}).get("result"),
+                "statistical_significance": (ins.extra_data or {}).get("statistical_significance"),
+                "patient_population": (ins.extra_data or {}).get("patient_population"),
+                "source": (ins.extra_data or {}).get("source"),
+            }
+            for ins in insights
+        ]
 
     # --- fallback: on-demand RAG extraction ---
     vectorizer = Vectorizer()
@@ -300,6 +290,14 @@ def get_clinical_highlights(project_id: int) -> List[Dict[str, Any]]:
         ),
     )
 
+    # Handle different possible response formats
+    highlights = extracted_data.get("highlights", [])
+    if not highlights and isinstance(extracted_data, dict):
+        # Try alternative keys the LLM might use
+        highlights = extracted_data.get("clinical_highlights", [])
+        if not highlights:
+            highlights = extracted_data.get("items", [])
+
     return [
         {
             "id": idx + 1,
@@ -312,12 +310,36 @@ def get_clinical_highlights(project_id: int) -> List[Dict[str, Any]]:
             "patient_population": h.get("patient_population"),
             "source": top_chunks[0]["metadata"].get("source") if top_chunks else None,
         }
-        for idx, h in enumerate(extracted_data.get("highlights", []))
+        for idx, h in enumerate(highlights)
     ]
 
 
-def get_strategic_highlights(project_id: int) -> List[Dict[str, Any]]:
-    """Extract strategic highlights via RAG."""
+def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any]]:
+    """Return strategic highlights from stored insights, falling back to on-demand RAG."""
+    insights = (
+        db.query(ProjectInsight)
+        .filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "strategic",
+        )
+        .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
+        .all()
+    )
+
+    if insights:
+        return [
+            {
+                "id": ins.id,
+                "content": ins.content,
+                "category": ins.title or "General",
+                "importance": (ins.importance or "medium").title(),
+                "actionable_insight": (ins.extra_data or {}).get("actionable_insight"),
+                "source": (ins.extra_data or {}).get("source"),
+            }
+            for ins in insights
+        ]
+
+    # --- fallback: on-demand RAG extraction ---
     vectorizer = Vectorizer()
     chroma_client = ChromaClient()
 
@@ -350,6 +372,14 @@ def get_strategic_highlights(project_id: int) -> List[Dict[str, Any]]:
         ),
     )
 
+    # Handle different possible response formats
+    highlights = extracted_data.get("highlights", [])
+    if not highlights and isinstance(extracted_data, dict):
+        # Try alternative keys the LLM might use
+        highlights = extracted_data.get("strategic_highlights", [])
+        if not highlights:
+            highlights = extracted_data.get("items", [])
+
     return [
         {
             "id": idx + 1,
@@ -359,57 +389,53 @@ def get_strategic_highlights(project_id: int) -> List[Dict[str, Any]]:
             "actionable_insight": h.get("actionable_insight"),
             "source": top_chunks[0]["metadata"].get("source") if top_chunks else None,
         }
-        for idx, h in enumerate(extracted_data.get("highlights", []))
+        for idx, h in enumerate(highlights)
     ]
 
 
-def get_asset_sections(project_id: int) -> List[Dict[str, Any]]:
+def get_asset_sections(db: Session, project_id: int) -> List[Dict[str, Any]]:
     """Return pre-extracted insights grouped by asset category."""
-    db = SessionLocal()
-    try:
-        insights = (
-            db.query(ProjectInsight)
-            .filter(
-                ProjectInsight.project_id == project_id,
-                ProjectInsight.category.in_(ASSET_CATEGORY_INFO.keys()),
-            )
-            .order_by(
-                ProjectInsight.category,
-                ProjectInsight.importance.desc(),
-                ProjectInsight.created_at.desc(),
-            )
-            .all()
+    insights = (
+        db.query(ProjectInsight)
+        .filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category.in_(ASSET_CATEGORY_INFO.keys()),
+        )
+        .order_by(
+            ProjectInsight.category,
+            ProjectInsight.importance.desc(),
+            ProjectInsight.created_at.desc(),
+        )
+        .all()
+    )
+
+    # Group by category
+    category_items = {}
+    for ins in insights:
+        cat = ins.category
+        if cat not in category_items:
+            category_items[cat] = []
+
+        metadata = ins.extra_data or {}
+        category_items[cat].append(
+            {
+                "id": ins.id,
+                "title": ins.title or f"{cat.title()} Finding",
+                "content": ins.content,
+                "source": metadata.get("source"),
+                "page": metadata.get("start_page"),
+                "importance": ins.importance or "medium",
+                "tags": metadata.get("tags", []),
+            }
         )
 
-        # Group by category
-        category_items = {}
-        for ins in insights:
-            cat = ins.category
-            if cat not in category_items:
-                category_items[cat] = []
-
-            metadata = ins.extra_data or {}
-            category_items[cat].append(
-                {
-                    "id": ins.id,
-                    "title": ins.title or f"{cat.title()} Finding",
-                    "content": ins.content,
-                    "source": metadata.get("source"),
-                    "page": metadata.get("start_page"),
-                    "importance": ins.importance or "medium",
-                    "tags": metadata.get("tags", []),
-                }
-            )
-
-        return [
-            {
-                "category": info["name"],
-                "description": info["description"],
-                "items": category_items[cat_key][:20],
-                "total_count": len(category_items[cat_key]),
-            }
-            for cat_key, info in ASSET_CATEGORY_INFO.items()
-            if cat_key in category_items and category_items[cat_key]
-        ]
-    finally:
-        db.close()
+    return [
+        {
+            "category": info["name"],
+            "description": info["description"],
+            "items": category_items[cat_key][:20],
+            "total_count": len(category_items[cat_key]),
+        }
+        for cat_key, info in ASSET_CATEGORY_INFO.items()
+        if cat_key in category_items and category_items[cat_key]
+    ]

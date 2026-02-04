@@ -171,6 +171,16 @@ export default function ProjectDetail() {
 
   const { project, isLoading, refetch } = useProject(numericProjectId);
   const { uploadFile, isUploading } = useFileUpload(numericProjectId);
+  const { deleteFile, isDeleting } = useFileDelete(numericProjectId);
+
+  const handleDelete = async (fileId: number) => {
+    try {
+      await deleteFile(fileId);
+      refetch();
+    } catch (error) {
+      console.error("Failed to delete file:", error);
+    }
+  };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -307,6 +317,8 @@ export default function ProjectDetail() {
                     key={file.id}
                     file={file}
                     projectId={numericProjectId}
+                    onDelete={handleDelete}
+                    isDeleting={isDeleting}
                   />
                 ))}
               </div>

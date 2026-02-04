@@ -1,12 +1,14 @@
 from fastapi import APIRouter, UploadFile, HTTPException, Depends, Query
+from sqlalchemy.orm import Session
 from typing import Optional
 
-from app.core.security import get_current_user, supabase
+from app.api.deps import get_db, get_current_user
+from app.core.security import supabase
 from app.services.s3_service import upload_file as s3_upload
 from app.schemas import SearchRequest
 from app.extraction.vectorizer import Vectorizer
 from app.models.chroma_client import ChromaClient
-from app.db.schema import SessionLocal, Chunk
+from app.db.schema import Chunk
 
 router = APIRouter()
 
@@ -78,6 +80,7 @@ async def vector_search(request: SearchRequest, user=Depends(get_current_user)):
 
 @router.get("/chunks")
 async def get_chunks(
+    db: Session = Depends(get_db),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=500),
     chunk_type: Optional[str] = Query(None),
@@ -85,16 +88,12 @@ async def get_chunks(
 ):
     """Get chunks with pagination and optional type filter."""
     try:
-        db = SessionLocal()
-
         query = db.query(Chunk)
         if chunk_type:
             query = query.filter(Chunk.chunk_type == chunk_type)
 
-        chunks = query.offset(skip).limit(limit).all()
         total_count = query.count()
-
-        db.close()
+        chunks = query.offset(skip).limit(limit).all()
 
         return {
             "total": total_count,
@@ -118,12 +117,14 @@ async def get_chunks(
 
 
 @router.get("/chunks/{chunk_id}")
-async def get_chunk_by_id(chunk_id: int, user=Depends(get_current_user)):
+async def get_chunk_by_id(
+    chunk_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
     """Get a single chunk by database ID."""
     try:
-        db = SessionLocal()
         chunk = db.query(Chunk).filter(Chunk.id == chunk_id).first()
-        db.close()
 
         if not chunk:
             raise HTTPException(status_code=404, detail="Chunk not found")
@@ -145,18 +146,18 @@ async def get_chunk_by_id(chunk_id: int, user=Depends(get_current_user)):
 
 
 @router.get("/vector-stats")
-async def get_vector_stats(user=Depends(get_current_user)):
+async def get_vector_stats(
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
     """Vector database statistics."""
     try:
         chroma_client = ChromaClient()
-        db = SessionLocal()
 
         total_chunks = db.query(Chunk).count()
         text_chunks = db.query(Chunk).filter(Chunk.chunk_type == "text").count()
         table_chunks = db.query(Chunk).filter(Chunk.chunk_type == "table").count()
         key_finding_chunks = db.query(Chunk).filter(Chunk.chunk_type == "key_finding").count()
-
-        db.close()
 
         return {
             "database_chunks": total_chunks,
