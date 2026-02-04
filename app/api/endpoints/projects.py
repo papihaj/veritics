@@ -1,0 +1,420 @@
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user, get_db
+from app.extraction.pipeline import process_document_async
+from app.schemas import ProjectCreate, ProjectUpdate
+from app.services import project_service, rag_service
+from app.services.s3_service import upload_file as s3_upload
+
+router = APIRouter()
+
+
+# ── CRUD ───────────────────────────────────────────────────────────────────
+
+
+@router.post("/projects")
+async def create_project(
+    project: ProjectCreate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Create a new diligence project."""
+    try:
+        return project_service.create_project(
+            db, user_id=user.id, name=project.name, description=project.description
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create project: {str(e)}")
+
+
+@router.get("/projects")
+async def get_projects(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """List all projects for the current user."""
+    try:
+        return {"projects": project_service.get_projects(db, user.id)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch projects: {str(e)}")
+
+
+@router.get("/projects/{project_id}")
+async def get_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Get a single project with its files."""
+    try:
+        project = project_service.get_project_with_files(db, project_id, user.id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"project": project}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch project: {str(e)}")
+
+
+@router.patch("/projects/{project_id}")
+async def update_project(
+    project_id: int,
+    project_update: ProjectUpdate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Update a project's name, description, status, or team members."""
+    try:
+        team_members_data = None
+        if project_update.team_members is not None:
+            team_members_data = [tm.model_dump() for tm in project_update.team_members]
+
+        updated = project_service.update_project(
+            db,
+            project_id,
+            user.id,
+            name=project_update.name,
+            description=project_update.description,
+            status=project_update.status,
+            team_members=team_members_data,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return updated
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update project: {str(e)}")
+
+
+# ── Project-file management ───────────────────────────────────────────────
+
+
+@router.post("/projects/{project_id}/files")
+async def upload_project_file(
+    project_id: int,
+    file: UploadFile,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Upload a file to a project and start background processing."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        file_content = await file.read()
+        s3_key = f"{user.id}/{project_id}/{file.filename}"
+        s3_upload(s3_key, file_content)
+
+        project_file = project_service.create_project_file(db, project_id, file.filename, s3_key)
+
+        background_tasks.add_task(
+            process_document_async,
+            project_file_id=project_file["id"],
+            project_id=project_id,
+        )
+
+        return {
+            "id": project_file["id"],
+            "filename": project_file["filename"],
+            "status": "pending",
+            "message": "File uploaded, processing started",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}")
+
+
+@router.get("/projects/{project_id}/files/{file_id}/status")
+async def get_file_status(
+    project_id: int,
+    file_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Get the processing status of a project file."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        status = project_service.get_file_status(db, project_id, file_id)
+        if not status:
+            raise HTTPException(status_code=404, detail="File not found")
+        return status
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch file status: {str(e)}")
+
+
+@router.delete("/projects/{project_id}/files/{file_id}")
+async def delete_project_file(
+    project_id: int,
+    file_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Delete a project file and all associated data."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        result = project_service.delete_project_file(db, project_id, file_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        return {"message": "File deleted successfully", "file_id": file_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete file: {str(e)}")
+
+
+@router.get("/projects/{project_id}/files/{file_id}/signed-url")
+async def get_file_signed_url(
+    project_id: int,
+    file_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Get a signed URL to view/download a project file."""
+    from app.services.s3_service import generate_signed_url
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        file_info = project_service.get_file_status(db, project_id, file_id)
+        if not file_info:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        # Get the s3_key from the project file
+        from app.db.schema import ProjectFile
+
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.id == file_id,
+                ProjectFile.project_id == project_id,
+            )
+            .first()
+        )
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        signed_url = generate_signed_url(project_file.s3_key)
+
+        return {
+            "url": signed_url,
+            "filename": project_file.filename,
+            "expires_in": 3600,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate signed URL: {str(e)}")
+
+
+@router.get("/projects/{project_id}/source-url")
+async def get_source_url_by_filename(
+    project_id: int,
+    filename: str,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Get a signed URL for a source file by filename."""
+    from app.db.schema import ProjectFile
+    from app.services.s3_service import generate_signed_url
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Find file by filename in this project
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.project_id == project_id,
+                ProjectFile.filename == filename,
+            )
+            .first()
+        )
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        signed_url = generate_signed_url(project_file.s3_key)
+
+        return {
+            "url": signed_url,
+            "filename": project_file.filename,
+            "file_id": project_file.id,
+            "expires_in": 3600,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate signed URL: {str(e)}")
+
+
+# ── Project analysis endpoints ─────────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/key_findings")
+async def get_key_findings(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Key findings extracted from processed documents."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"key_findings": rag_service.get_key_findings(db, project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch key findings: {str(e)}")
+
+
+@router.get("/projects/{project_id}/risks")
+async def get_risks(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Risk analysis for a project."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"risks": rag_service.get_risks(db, project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch risks: {str(e)}")
+
+
+@router.get("/projects/{project_id}/molecule")
+async def get_molecule_data(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Molecule / drug-compound data from pre-extracted insights."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"molecule": rag_service.get_molecule_data(db, project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch molecule data: {str(e)}")
+
+
+@router.get("/projects/{project_id}/clinical_highlights")
+async def get_clinical_highlights(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Clinical trial highlights for a project."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"clinical_highlights": rag_service.get_clinical_highlights(db, project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to fetch clinical highlights: {str(e)}"
+        )
+
+
+@router.get("/projects/{project_id}/strategic_highlights")
+async def get_strategic_highlights(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Strategic highlights for a project."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"strategic_highlights": rag_service.get_strategic_highlights(db, project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to fetch strategic highlights: {str(e)}"
+        )
+
+
+@router.get("/projects/{project_id}/assets")
+async def get_asset_sections(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Asset hub sections from pre-extracted insights."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"assets": rag_service.get_asset_sections(db, project_id)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch assets: {str(e)}")
+
+
+# ── Stub / TODO endpoints ──────────────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/market_potential")
+async def get_market_potential(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    # TODO: Implement market analysis
+    return {"market_potential": None}
+
+
+@router.get("/projects/{project_id}/metrics")
+async def get_metrics(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    # TODO: Implement metrics calculation
+    return {
+        "metrics": {
+            "risk_score": None,
+            "completeness": None,
+            "regulatory_readiness": None,
+            "clinical_viability": None,
+            "commercial_potential": None,
+        }
+    }
+
+
+@router.get("/projects/{project_id}/team_questions")
+async def get_team_questions(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    # TODO: Implement team questions storage/retrieval
+    return {"team_questions": []}
+
+
+@router.post("/projects/{project_id}/ask")
+async def ask_question(
+    project_id: int,
+    question: str,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    # TODO: Implement RAG-based Q&A
+    return {"answer": None, "citations": []}

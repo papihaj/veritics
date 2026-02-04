@@ -1,49 +1,329 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { TopBar } from "@/components/layout/TopBar";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Folder, Plus } from "lucide-react";
+import { Folder, Plus, Clock, TrendingUp, Users, ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { useProjects } from "@/hooks/useProjects";
+import { Project, TeamMember } from "@/lib/api";
 
-export default function Projects() {
-  // TODO: Replace with API call to fetch real projects
-  const projects: unknown[] = [];
+// Helper to format relative time
+function getRelativeTime(dateString: string): string {
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+
+  if (diffInSeconds < 60) return "Updated just now";
+  if (diffInSeconds < 3600) {
+    const mins = Math.floor(diffInSeconds / 60);
+    return `Updated ${mins} ${mins === 1 ? "minute" : "minutes"} ago`;
+  }
+  if (diffInSeconds < 86400) {
+    const hours = Math.floor(diffInSeconds / 3600);
+    return `Updated ${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+  }
+  const days = Math.floor(diffInSeconds / 86400);
+  if (days < 30) {
+    return `Updated ${days} ${days === 1 ? "day" : "days"} ago`;
+  }
+  const months = Math.floor(days / 30);
+  return `Updated ${months} ${months === 1 ? "month" : "months"} ago`;
+}
+
+// Status badge component
+function StatusBadge({ status }: { status: "active" | "review" | "completed" }) {
+  const styles = {
+    active: "bg-green-100 text-green-700 border-green-200",
+    review: "bg-amber-100 text-amber-700 border-amber-200",
+    completed: "bg-slate-100 text-slate-600 border-slate-200",
+  };
+
+  const labels = {
+    active: "ACTIVE",
+    review: "REVIEW",
+    completed: "COMPLETED",
+  };
 
   return (
-    <div className="min-h-screen bg-vignette">
+    <span className={`px-3 py-1 text-xs font-semibold rounded-full border ${styles[status]}`}>
+      {labels[status]}
+    </span>
+  );
+}
+
+// Phase badge component
+function PhaseBadge({ phase }: { phase?: string | null }) {
+  if (!phase) return null;
+
+  return (
+    <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-50 border border-indigo-100">
+      <TrendingUp className="w-4 h-4 text-indigo-600" />
+      <span className="text-sm font-medium text-indigo-700">{phase}</span>
+    </div>
+  );
+}
+
+// Team avatars component
+function TeamAvatars({ members }: { members: TeamMember[] }) {
+  if (!members || members.length === 0) return null;
+
+  const colors = [
+    "bg-indigo-100 text-indigo-600",
+    "bg-purple-100 text-purple-600",
+    "bg-blue-100 text-blue-600",
+    "bg-teal-100 text-teal-600",
+  ];
+
+  const displayMembers = members.slice(0, 4);
+  const remainingCount = members.length - 4;
+
+  return (
+    <div className="mt-4">
+      <div className="flex items-center gap-2 text-slate-500 mb-2">
+        <Users className="w-4 h-4" />
+        <span className="text-sm">Team ({members.length} {members.length === 1 ? "member" : "members"})</span>
+      </div>
+      <div className="flex -space-x-2">
+        {displayMembers.map((member, index) => (
+          <div
+            key={member.email || member.name}
+            className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold border-2 border-white ${colors[index % colors.length]}`}
+            title={member.name}
+          >
+            {member.initials}
+          </div>
+        ))}
+        {remainingCount > 0 && (
+          <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold border-2 border-white bg-slate-100 text-slate-600">
+            +{remainingCount}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ProjectCard({ project, onClick }: { project: Project; onClick: () => void }) {
+  const status = project.status || "active";
+  const lastUpdated = project.updated_at || project.created_at;
+
+  return (
+    <div
+      className="bg-white rounded-2xl border border-slate-200 p-6 cursor-pointer transition-all hover:shadow-lg hover:border-slate-300"
+      onClick={onClick}
+    >
+      {/* Header: Name + Status */}
+      <div className="flex items-start justify-between mb-3">
+        <h3 className="text-xl font-bold text-slate-900 tracking-tight">{project.name}</h3>
+        <StatusBadge status={status} />
+      </div>
+
+      {/* Description */}
+      {project.description && (
+        <p className="text-slate-600 text-sm mb-5 line-clamp-2">
+          {project.description}
+        </p>
+      )}
+
+      {/* Phase Badge - from molecule data or fall back to document count */}
+      <div className="mb-4">
+        <PhaseBadge phase={project.phase || (project.file_count > 0 ? `${project.file_count} ${project.file_count === 1 ? "Document" : "Documents"}` : null)} />
+      </div>
+
+      {/* Team Members */}
+      {project.team_members && project.team_members.length > 0 && (
+        <TeamAvatars members={project.team_members} />
+      )}
+
+      {/* Divider */}
+      <div className="border-t border-slate-100 my-4" />
+
+      {/* Footer: Updated time + Arrow */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 text-slate-500">
+          <Clock className="w-4 h-4" />
+          <span className="text-sm">{getRelativeTime(lastUpdated)}</span>
+        </div>
+        <ArrowRight className="w-5 h-5 text-slate-400" />
+      </div>
+    </div>
+  );
+}
+
+function CreateProjectDialog({
+  open,
+  onOpenChange,
+  onSubmit,
+  isCreating,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (name: string, description: string) => void;
+  isCreating: boolean;
+}) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (name.trim()) {
+      onSubmit(name.trim(), description.trim());
+    }
+  };
+
+  const handleOpenChange = (newOpen: boolean) => {
+    if (!newOpen) {
+      setName("");
+      setDescription("");
+    }
+    onOpenChange(newOpen);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="sm:max-w-[425px] rounded-2xl">
+        <form onSubmit={handleSubmit}>
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold text-slate-900">Create New Project</DialogTitle>
+            <DialogDescription className="text-slate-500">
+              Create a new diligence project to start analyzing documents.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="grid gap-2">
+              <label htmlFor="name" className="text-sm font-medium text-slate-700">
+                Project Name
+              </label>
+              <Input
+                id="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g., ONCO-452"
+                className="rounded-lg border-slate-200 focus:border-indigo-500 focus:ring-indigo-500"
+                required
+              />
+            </div>
+            <div className="grid gap-2">
+              <label htmlFor="description" className="text-sm font-medium text-slate-700">
+                Indication / Description (optional)
+              </label>
+              <Textarea
+                id="description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="e.g., Non-Small Cell Lung Cancer (NSCLC)"
+                className="rounded-lg border-slate-200 focus:border-indigo-500 focus:ring-indigo-500"
+                rows={3}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} className="rounded-lg">
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!name.trim() || isCreating} className="rounded-lg bg-indigo-600 hover:bg-indigo-700">
+              {isCreating ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Creating...
+                </>
+              ) : (
+                "Create Project"
+              )}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export default function Projects() {
+  const navigate = useNavigate();
+  const { projects, isLoading, createProject, isCreating } = useProjects();
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  const handleCreateProject = async (name: string, description: string) => {
+    try {
+      const newProject = await createProject({ name, description: description || undefined });
+      setDialogOpen(false);
+      navigate(`/projects/${newProject.id}`);
+    } catch (error) {
+      console.error("Failed to create project:", error);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50">
       <TopBar onProjectsClick={() => {}} />
 
-      <main className="pt-24 px-8 md:px-16 lg:px-24 xl:px-32 pb-20">
+      <main className="pt-24 px-6 md:px-12 lg:px-16 xl:px-24 pb-20">
         {/* Hero Section */}
-        <div className="max-w-5xl mb-20 animate-slide-up">
-          <h1 className="text-hero mb-6">My Projects</h1>
-          <p className="text-body-large text-muted-foreground max-w-2xl">
+        <div className="max-w-7xl mx-auto mb-10">
+          <div className="flex items-center justify-between mb-4">
+            <h1 className="text-3xl font-bold text-slate-900">My Projects</h1>
+            <Button onClick={() => setDialogOpen(true)} className="gap-2 bg-indigo-600 hover:bg-indigo-700">
+              <Plus className="w-4 h-4" />
+              New Project
+            </Button>
+          </div>
+          <p className="text-slate-600 max-w-2xl">
             Your active due diligence reviews. Select a project to access detailed
             molecule analysis, asset documentation, and decision support tools.
           </p>
         </div>
 
         {/* Projects Grid or Empty State */}
-        <div className="max-w-6xl">
-          {projects.length === 0 ? (
-            <GlassCard className="animate-slide-up">
-              <div className="flex flex-col items-center justify-center py-16 text-center">
-                <Folder className="w-16 h-16 text-muted-foreground/30 mb-6" />
-                <h2 className="text-xl font-semibold mb-2">No projects yet</h2>
-                <p className="text-muted-foreground mb-6 max-w-md">
+        <div className="max-w-7xl mx-auto">
+          {isLoading ? (
+            <div className="flex items-center justify-center py-16">
+              <Loader2 className="w-8 h-8 animate-spin text-slate-400" />
+            </div>
+          ) : projects.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-12">
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <div className="w-20 h-20 rounded-full bg-slate-100 flex items-center justify-center mb-6">
+                  <Folder className="w-10 h-10 text-slate-400" />
+                </div>
+                <h2 className="text-xl font-semibold text-slate-900 mb-2">No projects yet</h2>
+                <p className="text-slate-500 mb-6 max-w-md">
                   Create your first diligence project to start analyzing assets and molecules.
                 </p>
-                <Button className="gap-2">
+                <Button onClick={() => setDialogOpen(true)} className="gap-2 bg-indigo-600 hover:bg-indigo-700">
                   <Plus className="w-4 h-4" />
                   Create Project
                 </Button>
               </div>
-            </GlassCard>
+            </div>
           ) : (
-            <div className="grid gap-10">
-              {/* Projects will be rendered here when data is available */}
+            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {projects.map((project) => (
+                <ProjectCard
+                  key={project.id}
+                  project={project}
+                  onClick={() => navigate(`/projects/${project.id}`)}
+                />
+              ))}
             </div>
           )}
         </div>
       </main>
+
+      <CreateProjectDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        onSubmit={handleCreateProject}
+        isCreating={isCreating}
+      />
     </div>
   );
 }

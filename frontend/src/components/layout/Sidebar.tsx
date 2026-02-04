@@ -1,41 +1,27 @@
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  Beaker,
-  FolderOpen,
-  LayoutDashboard,
   ChevronLeft,
   ChevronRight,
   Settings,
-  Upload
+  Upload,
+  Folder
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 const navItems = [
   {
+    id: "projects",
+    label: "Projects",
+    icon: Folder,
+    path: "/projects",
+  },
+  {
     id: "files",
     label: "My Files",
     icon: Upload,
     path: "/files",
-  },
-  {
-    id: "molecule",
-    label: "Molecule Overview",
-    icon: Beaker,
-    path: "/project/molecule",
-  },
-  {
-    id: "assets",
-    label: "Asset Hub",
-    icon: FolderOpen,
-    path: "/project/assets",
-  },
-  {
-    id: "diligence",
-    label: "Diligence Overview",
-    icon: LayoutDashboard,
-    path: "/project/diligence",
   },
 ];
 

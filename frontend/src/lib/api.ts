@@ -4,6 +4,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 // Token management
 const TOKEN_KEY = 'auth_token';
+const REFRESH_TOKEN_KEY = 'refresh_token';
 
 export const getToken = (): string | null => {
   return localStorage.getItem(TOKEN_KEY);
@@ -13,8 +14,17 @@ export const setToken = (token: string): void => {
   localStorage.setItem(TOKEN_KEY, token);
 };
 
+export const getRefreshToken = (): string | null => {
+  return localStorage.getItem(REFRESH_TOKEN_KEY);
+};
+
+export const setRefreshToken = (token: string): void => {
+  localStorage.setItem(REFRESH_TOKEN_KEY, token);
+};
+
 export const removeToken = (): void => {
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
 };
 
 // API error class
@@ -25,10 +35,61 @@ export class ApiError extends Error {
   }
 }
 
-// Base fetch wrapper with auth
+// Track if we're currently refreshing to prevent multiple refresh calls
+let isRefreshing = false;
+let refreshPromise: Promise<boolean> | null = null;
+
+// Attempt to refresh the access token
+async function tryRefreshToken(): Promise<boolean> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) {
+    return false;
+  }
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+
+    if (!response.ok) {
+      removeToken();
+      return false;
+    }
+
+    const data = await response.json();
+    setToken(data.access_token);
+    if (data.refresh_token) {
+      setRefreshToken(data.refresh_token);
+    }
+    return true;
+  } catch {
+    removeToken();
+    return false;
+  }
+}
+
+// Coordinate refresh attempts to prevent race conditions
+async function refreshTokenIfNeeded(): Promise<boolean> {
+  if (isRefreshing && refreshPromise) {
+    return refreshPromise;
+  }
+
+  isRefreshing = true;
+  refreshPromise = tryRefreshToken().finally(() => {
+    isRefreshing = false;
+    refreshPromise = null;
+  });
+
+  return refreshPromise;
+}
+
+// Base fetch wrapper with auth and automatic token refresh
 async function fetchWithAuth(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  isRetry = false
 ): Promise<Response> {
   const token = getToken();
 
@@ -50,6 +111,17 @@ async function fetchWithAuth(
     headers,
   });
 
+  // If 401 and not already retrying, attempt token refresh
+  if (response.status === 401 && !isRetry) {
+    const refreshed = await refreshTokenIfNeeded();
+    if (refreshed) {
+      // Retry the original request with the new token
+      return fetchWithAuth(endpoint, options, true);
+    }
+    // Refresh failed, throw the error
+    throw new ApiError(401, 'Session expired. Please log in again.');
+  }
+
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ detail: 'An error occurred' }));
     throw new ApiError(response.status, errorData.detail || 'An error occurred');
@@ -66,7 +138,9 @@ export interface LoginRequest {
 
 export interface LoginResponse {
   access_token: string;
+  refresh_token: string;
   token_type: string;
+  expires_in: number;
 }
 
 export interface SignupRequest {
@@ -106,6 +180,9 @@ export const authApi = {
     const result = await response.json();
     if (result.access_token) {
       setToken(result.access_token);
+    }
+    if (result.refresh_token) {
+      setRefreshToken(result.refresh_token);
     }
     return result;
   },
@@ -148,6 +225,240 @@ export const filesApi = {
 export const healthApi = {
   async check(): Promise<{ status: string }> {
     const response = await fetch(`${API_BASE_URL}/health`);
+    return response.json();
+  },
+};
+
+// Project types
+export interface TeamMember {
+  name: string;
+  initials: string;
+  email?: string;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  description: string | null;
+  status: 'active' | 'review' | 'completed';
+  team_members: TeamMember[];
+  phase: string | null;
+  created_at: string;
+  updated_at?: string;
+  file_count: number;
+}
+
+export interface ProjectFile {
+  id: number;
+  filename: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  error_message: string | null;
+  uploaded_at: string;
+  processed_at: string | null;
+  chunk_count?: number;
+}
+
+export interface ProjectDetail extends Omit<Project, 'file_count'> {
+  files: ProjectFile[];
+}
+
+export interface UpdateProjectRequest {
+  name?: string;
+  description?: string;
+  status?: 'active' | 'review' | 'completed';
+  team_members?: TeamMember[];
+}
+
+export interface KeyFinding {
+  id: number;
+  content: string;
+  chunk_type: string;
+  section_heading: string | null;
+  page: number | null;
+  source: string | null;
+}
+
+export interface MoleculeData {
+  name?: string;
+  mechanism?: string;
+  target?: string;
+  indication?: string;
+  phase?: string;
+  chemical_class?: string;
+  route_of_administration?: string;
+  key_findings?: string[];
+  chunks?: Array<{
+    content: string;
+    section?: string;
+    page?: number;
+    source?: string;
+  }>;
+}
+
+export interface ClinicalHighlight {
+  id: number;
+  content: string;
+  title?: string;
+  trial_phase?: string;
+  endpoint?: string;
+  result?: string;
+  statistical_significance?: string;
+  patient_population?: string;
+  source?: string;
+}
+
+export interface StrategicHighlight {
+  id: number;
+  content: string;
+  category?: string;
+  importance?: string;
+  actionable_insight?: string;
+  source?: string;
+}
+
+export interface Risk {
+  id: number;
+  content: string;
+  category?: string;
+  severity?: string;
+  evidence?: string;
+  mitigation?: string;
+  source?: string;
+  page?: number;
+}
+
+export interface CreateProjectRequest {
+  name: string;
+  description?: string;
+}
+
+export interface AssetItem {
+  id: number;
+  title: string;
+  content: string;
+  source?: string;
+  page?: number;
+  importance?: 'high' | 'medium' | 'low';
+  tags?: string[];
+}
+
+export interface AssetSection {
+  category: string;
+  description: string;
+  items: AssetItem[];
+  icon?: string;
+}
+
+// Projects API
+export const projectsApi = {
+  async create(data: CreateProjectRequest): Promise<Project> {
+    const response = await fetchWithAuth('/projects', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return response.json();
+  },
+
+  async list(): Promise<{ projects: Project[] }> {
+    const response = await fetchWithAuth('/projects', {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async get(projectId: number): Promise<{ project: ProjectDetail }> {
+    const response = await fetchWithAuth(`/projects/${projectId}`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async update(projectId: number, data: UpdateProjectRequest): Promise<Project> {
+    const response = await fetchWithAuth(`/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    return response.json();
+  },
+
+  async uploadFile(projectId: number, file: File): Promise<{ id: number; filename: string; status: string; message: string }> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const response = await fetchWithAuth(`/projects/${projectId}/files`, {
+      method: 'POST',
+      body: formData,
+    });
+    return response.json();
+  },
+
+  async getFileStatus(projectId: number, fileId: number): Promise<ProjectFile> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/status`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async deleteFile(projectId: number, fileId: number): Promise<{ message: string; file_id: number }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}`, {
+      method: 'DELETE',
+    });
+    return response.json();
+  },
+
+  async getKeyFindings(projectId: number): Promise<{ key_findings: KeyFinding[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/key_findings`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getMoleculeData(projectId: number): Promise<{ molecule: MoleculeData | null }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/molecule`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getClinicalHighlights(projectId: number): Promise<{ clinical_highlights: ClinicalHighlight[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/clinical_highlights`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getStrategicHighlights(projectId: number): Promise<{ strategic_highlights: StrategicHighlight[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/strategic_highlights`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getRisks(projectId: number): Promise<{ risks: Risk[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/risks`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getAssets(projectId: number): Promise<{ assets: AssetSection[] }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/assets`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getFileSignedUrl(projectId: number, fileId: number): Promise<{ url: string; filename: string; expires_in: number }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/signed-url`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getSourceUrl(projectId: number, filename: string): Promise<{ url: string; filename: string; file_id: number; expires_in: number }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/source-url?filename=${encodeURIComponent(filename)}`, {
+      method: 'GET',
+    });
     return response.json();
   },
 };
