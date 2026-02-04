@@ -4,21 +4,28 @@ AI-powered biotech diligence platform (prototype stage).
 
 ## Quick Start
 
-Run both servers in **separate terminals**:
+Run all servers in **separate terminals**:
 
 ```bash
-# Terminal 1 - Backend (from project root)
+# Terminal 1 - Ollama (LLM server)
+ollama serve
+# Runs on http://localhost:11434
+# First time? Run: ollama pull llama3.1
+
+# Terminal 2 - Backend (from project root)
 source venv/bin/activate
 uvicorn app.api.main:app --reload
 # Runs on http://localhost:8000
 
-# Terminal 2 - Frontend
+# Terminal 3 - Frontend
 cd frontend
 npm run dev
 # Runs on http://localhost:8080
 ```
 
 Open http://localhost:8080 in your browser.
+
+> **Note**: Ollama is required when `LLM_PROVIDER=local` (default). Alternatively, set `LLM_PROVIDER=huggingface` in `.env` to use HuggingFace Inference API instead (no local LLM server needed).
 
 ## Project Structure
 
