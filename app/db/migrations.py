@@ -2,7 +2,9 @@
 Simple migration script to add new columns to existing tables.
 Run this once after pulling the latest schema changes.
 """
+
 import sqlite3
+
 from app.core.config import DB_PATH
 
 
@@ -18,9 +20,7 @@ def migrate():
     # Add status column if not exists
     if "status" not in existing_columns:
         print("Adding 'status' column to projects table...")
-        cursor.execute(
-            "ALTER TABLE projects ADD COLUMN status VARCHAR(20) DEFAULT 'active'"
-        )
+        cursor.execute("ALTER TABLE projects ADD COLUMN status VARCHAR(20) DEFAULT 'active'")
 
     # Add team_members column if not exists
     if "team_members" not in existing_columns:

@@ -1,14 +1,13 @@
-from fastapi import APIRouter, UploadFile, HTTPException, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
-from typing import Optional
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_current_user, get_db
 from app.core.security import supabase
-from app.services.s3_service import upload_file as s3_upload
-from app.schemas import SearchRequest
+from app.db.schema import Chunk
 from app.extraction.vectorizer import Vectorizer
 from app.models.chroma_client import ChromaClient
-from app.db.schema import Chunk
+from app.schemas import SearchRequest
+from app.services.s3_service import upload_file as s3_upload
 
 router = APIRouter()
 
@@ -24,11 +23,13 @@ async def upload_file(file: UploadFile, user=Depends(get_current_user)):
 
     s3_upload(s3_key, file_content)
 
-    supabase.table("files").insert({
-        "user_id": user.id,
-        "filename": file.filename,
-        "s3_key": s3_key,
-    }).execute()
+    supabase.table("files").insert(
+        {
+            "user_id": user.id,
+            "filename": file.filename,
+            "s3_key": s3_key,
+        }
+    ).execute()
 
     return {"filename": file.filename, "status": "uploaded", "s3_key": s3_key}
 
@@ -62,12 +63,14 @@ async def vector_search(request: SearchRequest, user=Depends(get_current_user)):
         formatted_results = []
         if results["ids"] and len(results["ids"]) > 0:
             for i in range(len(results["ids"][0])):
-                formatted_results.append({
-                    "chunk_id": results["ids"][0][i],
-                    "content": results["documents"][0][i],
-                    "metadata": results["metadatas"][0][i],
-                    "similarity_distance": results["distances"][0][i],
-                })
+                formatted_results.append(
+                    {
+                        "chunk_id": results["ids"][0][i],
+                        "content": results["documents"][0][i],
+                        "metadata": results["metadatas"][0][i],
+                        "similarity_distance": results["distances"][0][i],
+                    }
+                )
 
         return {
             "query": request.query,
@@ -83,7 +86,7 @@ async def get_chunks(
     db: Session = Depends(get_db),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=500),
-    chunk_type: Optional[str] = Query(None),
+    chunk_type: str | None = Query(None),
     user=Depends(get_current_user),
 ):
     """Get chunks with pagination and optional type filter."""

@@ -1,7 +1,20 @@
-from sqlalchemy import create_engine, Column, Integer, String, JSON, DateTime, Text, ForeignKey, Boolean, Index
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, relationship
 from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    create_engine,
+)
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import relationship, sessionmaker
+
 from app.core.config import DB_PATH
 
 Base = declarative_base()
@@ -9,17 +22,18 @@ Base = declarative_base()
 
 class Project(Base):
     """A diligence project containing multiple documents for analysis."""
+
     __tablename__ = "projects"
-    __table_args__ = (
-        Index("ix_projects_user_id", "user_id"),
-    )
+    __table_args__ = (Index("ix_projects_user_id", "user_id"),)
 
     id = Column(Integer, primary_key=True)
     user_id = Column(String(255), nullable=False)
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
     status = Column(String(20), default="active")  # active, review, completed
-    team_members = Column(JSON, nullable=True)  # List of team member objects [{name, initials, email}]
+    team_members = Column(
+        JSON, nullable=True
+    )  # List of team member objects [{name, initials, email}]
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -29,10 +43,9 @@ class Project(Base):
 
 class ProjectFile(Base):
     """A file uploaded to a project, tracking processing status."""
+
     __tablename__ = "project_files"
-    __table_args__ = (
-        Index("ix_project_files_project_status", "project_id", "status"),
-    )
+    __table_args__ = (Index("ix_project_files_project_status", "project_id", "status"),)
 
     id = Column(Integer, primary_key=True)
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
@@ -48,6 +61,7 @@ class ProjectFile(Base):
     project = relationship("Project", back_populates="files")
     document = relationship("Document")
 
+
 class Document(Base):
     __tablename__ = "documents"
     id = Column(Integer, primary_key=True)
@@ -58,9 +72,10 @@ class Document(Base):
     upload_time = Column(DateTime, default=datetime.utcnow)
     page_count = Column(Integer)
     status = Column(String(20), default="pending")
-    
+
     # Relationships
     chunks = relationship("Chunk", back_populates="document", cascade="all, delete-orphan")
+
 
 class Extraction(Base):
     __tablename__ = "extractions"
@@ -74,6 +89,7 @@ class Extraction(Base):
 
 class ProjectInsight(Base):
     """LLM-extracted insights for a project, organized by category."""
+
     __tablename__ = "project_insights"
     __table_args__ = (
         Index("ix_project_insights_project_category", "project_id", "category"),
@@ -82,17 +98,22 @@ class ProjectInsight(Base):
 
     id = Column(Integer, primary_key=True)
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
-    category = Column(String(50), nullable=False)  # clinical, regulatory, manufacturing, ip, commercial, molecule, risk, strategic
+    category = Column(
+        String(50), nullable=False
+    )  # clinical, regulatory, manufacturing, ip, commercial, molecule, risk, strategic
     insight_type = Column(String(50), nullable=False)  # highlight, finding, risk, info
     title = Column(String(500), nullable=True)
     content = Column(Text, nullable=False)
     importance = Column(String(20), default="medium")  # high, medium, low
-    extra_data = Column(JSON, nullable=True)  # Additional structured data (source, page, tags, etc.)
+    extra_data = Column(
+        JSON, nullable=True
+    )  # Additional structured data (source, page, tags, etc.)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
     project = relationship("Project")
+
 
 class Chunk(Base):
     __tablename__ = "chunks"
@@ -119,6 +140,7 @@ class Chunk(Base):
     # Relationships
     document = relationship("Document", back_populates="chunks")
     project = relationship("Project")
+
 
 engine = create_engine(f"sqlite:///{DB_PATH}")
 Base.metadata.create_all(engine)

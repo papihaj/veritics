@@ -1,11 +1,11 @@
-from fastapi import APIRouter, UploadFile, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user
-from app.schemas import ProjectCreate, ProjectUpdate
-from app.services.s3_service import upload_file as s3_upload
-from app.services import project_service, rag_service
+from app.api.deps import get_current_user, get_db
 from app.extraction.pipeline import process_document_async
+from app.schemas import ProjectCreate, ProjectUpdate
+from app.services import project_service, rag_service
+from app.services.s3_service import upload_file as s3_upload
 
 router = APIRouter()
 
@@ -191,10 +191,15 @@ async def get_file_signed_url(
 
         # Get the s3_key from the project file
         from app.db.schema import ProjectFile
-        project_file = db.query(ProjectFile).filter(
-            ProjectFile.id == file_id,
-            ProjectFile.project_id == project_id,
-        ).first()
+
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.id == file_id,
+                ProjectFile.project_id == project_id,
+            )
+            .first()
+        )
 
         if not project_file:
             raise HTTPException(status_code=404, detail="File not found")
@@ -220,18 +225,22 @@ async def get_source_url_by_filename(
     user=Depends(get_current_user),
 ):
     """Get a signed URL for a source file by filename."""
-    from app.services.s3_service import generate_signed_url
     from app.db.schema import ProjectFile
+    from app.services.s3_service import generate_signed_url
 
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
 
         # Find file by filename in this project
-        project_file = db.query(ProjectFile).filter(
-            ProjectFile.project_id == project_id,
-            ProjectFile.filename == filename,
-        ).first()
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.project_id == project_id,
+                ProjectFile.filename == filename,
+            )
+            .first()
+        )
 
         if not project_file:
             raise HTTPException(status_code=404, detail="File not found")
@@ -318,7 +327,9 @@ async def get_clinical_highlights(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch clinical highlights: {str(e)}")
+        raise HTTPException(
+            status_code=500, detail=f"Failed to fetch clinical highlights: {str(e)}"
+        )
 
 
 @router.get("/projects/{project_id}/strategic_highlights")
@@ -335,7 +346,9 @@ async def get_strategic_highlights(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch strategic highlights: {str(e)}")
+        raise HTTPException(
+            status_code=500, detail=f"Failed to fetch strategic highlights: {str(e)}"
+        )
 
 
 @router.get("/projects/{project_id}/assets")

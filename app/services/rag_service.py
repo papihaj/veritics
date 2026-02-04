@@ -1,25 +1,25 @@
 import json
-from typing import List, Dict, Any, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.core.config import ALLOW_UNVERIFIED_COMPETITIVE_SOURCES, CREDIBLE_SOURCES
 from app.db.schema import Chunk, ProjectInsight
 from app.extraction.vectorizer import Vectorizer, get_vectorizer
-from app.models.chroma_client import ChromaClient, get_chroma_client
-from app.core.config import CREDIBLE_SOURCES, ALLOW_UNVERIFIED_COMPETITIVE_SOURCES
-from app.intelligence.llm_client import (
-    get_llm_client,
-    build_context_from_chunks,
-    MOLECULE_EXTRACTION_PROMPT,
-    KEY_FINDINGS_SUMMARY_PROMPT,
-    CLINICAL_EXTRACTION_PROMPT,
-    STRATEGIC_EXTRACTION_PROMPT,
-    RISK_EXTRACTION_PROMPT,
-)
 from app.intelligence.grounding import (
-    filter_grounded_items,
     build_chunk_lookup,
+    filter_grounded_items,
 )
+from app.intelligence.llm_client import (
+    CLINICAL_EXTRACTION_PROMPT,
+    KEY_FINDINGS_SUMMARY_PROMPT,
+    MOLECULE_EXTRACTION_PROMPT,
+    RISK_EXTRACTION_PROMPT,
+    STRATEGIC_EXTRACTION_PROMPT,
+    build_context_from_chunks,
+    get_llm_client,
+)
+from app.models.chroma_client import ChromaClient, get_chroma_client
 
 # ---------------------------------------------------------------------------
 # Static metadata used by get_asset_sections
@@ -61,13 +61,13 @@ ASSET_CATEGORY_INFO = {
 # ---------------------------------------------------------------------------
 def _search_chunks(
     project_id: int,
-    queries: List[str],
+    queries: list[str],
     chroma_client: ChromaClient,
     vectorizer: Vectorizer,
     n_results: int = 5,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Run multiple semantic queries, deduplicate, and sort by relevance."""
-    chunks: List[Dict[str, Any]] = []
+    chunks: list[dict[str, Any]] = []
     seen_ids: set = set()
 
     for query in queries:
@@ -96,7 +96,7 @@ def _search_chunks(
     return chunks
 
 
-def _filter_stored_insights(insights: List[ProjectInsight]) -> List[ProjectInsight]:
+def _filter_stored_insights(insights: list[ProjectInsight]) -> list[ProjectInsight]:
     """
     Filter stored insights. Since insights are already grounded during extraction
     in pipeline.py (via filter_grounded_items), we skip expensive re-validation.
@@ -113,18 +113,22 @@ def _filter_stored_insights(insights: List[ProjectInsight]) -> List[ProjectInsig
 # ---------------------------------------------------------------------------
 # Public API – one function per analysis endpoint
 # ---------------------------------------------------------------------------
-def get_key_findings(db: Session, project_id: int) -> List[Dict[str, Any]]:
+def get_key_findings(db: Session, project_id: int) -> list[dict[str, Any]]:
     """Return LLM-summarized key findings for a project."""
-    chunks = db.query(Chunk).filter(
-        Chunk.project_id == project_id,
-        Chunk.is_key_finding == True,  # noqa: E712
-    ).all()
+    chunks = (
+        db.query(Chunk)
+        .filter(
+            Chunk.project_id == project_id,
+            Chunk.is_key_finding == True,  # noqa: E712
+        )
+        .all()
+    )
 
     if not chunks:
         return []
 
     # Prepare items for summarization
-    raw_items: List[Dict[str, Any]] = []
+    raw_items: list[dict[str, Any]] = []
     for c in chunks:
         metadata = c.chunk_metadata or {}
         raw_items.append(
@@ -139,7 +143,7 @@ def get_key_findings(db: Session, project_id: int) -> List[Dict[str, Any]]:
 
     # Summarize in small batches to keep prompts compact
     llm = get_llm_client()
-    summaries: Dict[int, str] = {}
+    summaries: dict[int, str] = {}
     batch_size = 6
 
     for i in range(0, len(raw_items), batch_size):
@@ -179,7 +183,7 @@ def get_key_findings(db: Session, project_id: int) -> List[Dict[str, Any]]:
     ]
 
 
-def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
+def get_risks(db: Session, project_id: int) -> list[dict[str, Any]]:
     """Return risks from stored insights, falling back to on-demand RAG extraction."""
     insights = (
         db.query(ProjectInsight)
@@ -256,7 +260,7 @@ def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
     ]
 
 
-def get_molecule_data(db: Session, project_id: int) -> Optional[Dict[str, Any]]:
+def get_molecule_data(db: Session, project_id: int) -> dict[str, Any] | None:
     """Return molecule/drug data from stored insights, falling back to on-demand RAG."""
     # First check for stored molecule insights
     insight = (
@@ -355,7 +359,7 @@ def get_molecule_data(db: Session, project_id: int) -> Optional[Dict[str, Any]]:
     }
 
 
-def get_clinical_highlights(db: Session, project_id: int) -> List[Dict[str, Any]]:
+def get_clinical_highlights(db: Session, project_id: int) -> list[dict[str, Any]]:
     """Return clinical highlights from stored insights, falling back to on-demand RAG."""
     insights = (
         db.query(ProjectInsight)
@@ -447,7 +451,7 @@ def get_clinical_highlights(db: Session, project_id: int) -> List[Dict[str, Any]
     ]
 
 
-def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any]]:
+def get_strategic_highlights(db: Session, project_id: int) -> list[dict[str, Any]]:
     """Return strategic highlights from stored insights, falling back to on-demand RAG."""
     insights = (
         db.query(ProjectInsight)
@@ -540,7 +544,7 @@ def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any
     ]
 
 
-def get_asset_sections(db: Session, project_id: int) -> List[Dict[str, Any]]:
+def get_asset_sections(db: Session, project_id: int) -> list[dict[str, Any]]:
     """Return pre-extracted insights grouped by asset category."""
     insights = (
         db.query(ProjectInsight)

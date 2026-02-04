@@ -1,6 +1,7 @@
-from pydantic import BaseModel
-from typing import Optional, List, Literal
 from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel
 
 
 class AuthRequest(BaseModel):
@@ -11,32 +12,32 @@ class AuthRequest(BaseModel):
 class TeamMember(BaseModel):
     name: str
     initials: str
-    email: Optional[str] = None
+    email: str | None = None
 
 
 class ProjectCreate(BaseModel):
     name: str
-    description: Optional[str] = None
-    status: Optional[Literal["active", "review", "completed"]] = "active"
-    team_members: Optional[List[TeamMember]] = None
+    description: str | None = None
+    status: Literal["active", "review", "completed"] | None = "active"
+    team_members: list[TeamMember] | None = None
 
 
 class ProjectUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[Literal["active", "review", "completed"]] = None
-    team_members: Optional[List[TeamMember]] = None
+    name: str | None = None
+    description: str | None = None
+    status: Literal["active", "review", "completed"] | None = None
+    team_members: list[TeamMember] | None = None
 
 
 class ProjectResponse(BaseModel):
     id: int
     name: str
-    description: Optional[str]
+    description: str | None
     status: str = "active"
-    team_members: List[TeamMember] = []
-    phase: Optional[str] = None
+    team_members: list[TeamMember] = []
+    phase: str | None = None
     created_at: datetime
-    updated_at: Optional[datetime] = None
+    updated_at: datetime | None = None
     file_count: int = 0
 
 
@@ -44,15 +45,15 @@ class ProjectFileResponse(BaseModel):
     id: int
     filename: str
     status: str
-    error_message: Optional[str]
+    error_message: str | None
     uploaded_at: datetime
-    processed_at: Optional[datetime]
+    processed_at: datetime | None
 
 
 class SearchRequest(BaseModel):
     query: str
     n_results: int = 10
-    chunk_type: Optional[str] = None
+    chunk_type: str | None = None
 
 
 class ChunkResponse(BaseModel):
@@ -69,6 +70,6 @@ class KeyFindingResponse(BaseModel):
     id: int
     content: str
     chunk_type: str
-    section_heading: Optional[str]
-    page: Optional[int]
-    source: Optional[str]
+    section_heading: str | None
+    page: int | None
+    source: str | None

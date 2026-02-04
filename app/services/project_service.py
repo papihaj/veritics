@@ -1,16 +1,16 @@
 import logging
-from sqlalchemy.orm import Session
-from sqlalchemy import func
-from typing import Dict, Optional, List
 
-from app.db.schema import Project, ProjectFile, Document, Chunk, ProjectInsight
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.db.schema import Chunk, Document, Project, ProjectFile, ProjectInsight
 from app.models.chroma_client import get_chroma_client
 from app.services.s3_service import delete_file as s3_delete
 
 logger = logging.getLogger(__name__)
 
 
-def _get_molecule_phases_batch(db: Session, project_ids: List[int]) -> Dict[int, Optional[str]]:
+def _get_molecule_phases_batch(db: Session, project_ids: list[int]) -> dict[int, str | None]:
     """
     Get molecule phases for multiple projects in a single query.
     Returns dict mapping project_id -> phase (or None).
@@ -18,10 +18,11 @@ def _get_molecule_phases_batch(db: Session, project_ids: List[int]) -> Dict[int,
     if not project_ids:
         return {}
 
-    insights = db.query(ProjectInsight).filter(
-        ProjectInsight.project_id.in_(project_ids),
-        ProjectInsight.category == "molecule"
-    ).all()
+    insights = (
+        db.query(ProjectInsight)
+        .filter(ProjectInsight.project_id.in_(project_ids), ProjectInsight.category == "molecule")
+        .all()
+    )
 
     phases = {}
     for insight in insights:
@@ -31,7 +32,7 @@ def _get_molecule_phases_batch(db: Session, project_ids: List[int]) -> Dict[int,
     return phases
 
 
-def _get_file_counts_batch(db: Session, project_ids: List[int]) -> Dict[int, int]:
+def _get_file_counts_batch(db: Session, project_ids: list[int]) -> dict[int, int]:
     """
     Get file counts for multiple projects in a single query.
     Returns dict mapping project_id -> count.
@@ -39,14 +40,14 @@ def _get_file_counts_batch(db: Session, project_ids: List[int]) -> Dict[int, int
     if not project_ids:
         return {}
 
-    counts = db.query(
-        ProjectFile.project_id,
-        func.count(ProjectFile.id).label("count")
-    ).filter(
-        ProjectFile.project_id.in_(project_ids)
-    ).group_by(ProjectFile.project_id).all()
+    counts = (
+        db.query(ProjectFile.project_id, func.count(ProjectFile.id).label("count"))
+        .filter(ProjectFile.project_id.in_(project_ids))
+        .group_by(ProjectFile.project_id)
+        .all()
+    )
 
-    return {project_id: count for project_id, count in counts}
+    return dict(counts)
 
 
 def create_project(db: Session, user_id: str, name: str, description: str = None):
@@ -95,10 +96,14 @@ def get_projects(db: Session, user_id: str):
 
 def get_project_with_files(db: Session, project_id: int, user_id: str):
     """Get a project with its files. Returns None if not found or not owned."""
-    project = db.query(Project).filter(
-        Project.id == project_id,
-        Project.user_id == user_id,
-    ).first()
+    project = (
+        db.query(Project)
+        .filter(
+            Project.id == project_id,
+            Project.user_id == user_id,
+        )
+        .first()
+    )
 
     if not project:
         return None
@@ -132,9 +137,7 @@ def get_project_with_files(db: Session, project_id: int, user_id: str):
 def verify_project_ownership(db: Session, project_id: int, user_id: str) -> bool:
     """Check whether a project exists and belongs to the given user."""
     return (
-        db.query(Project)
-        .filter(Project.id == project_id, Project.user_id == user_id)
-        .first()
+        db.query(Project).filter(Project.id == project_id, Project.user_id == user_id).first()
         is not None
     )
 
@@ -149,10 +152,14 @@ def update_project(
     team_members: list = None,
 ):
     """Update a project's fields. Returns None if not found or not owned."""
-    project = db.query(Project).filter(
-        Project.id == project_id,
-        Project.user_id == user_id,
-    ).first()
+    project = (
+        db.query(Project)
+        .filter(
+            Project.id == project_id,
+            Project.user_id == user_id,
+        )
+        .first()
+    )
 
     if not project:
         return None
@@ -203,21 +210,21 @@ def create_project_file(db: Session, project_id: int, filename: str, s3_key: str
 
 def get_file_status(db: Session, project_id: int, file_id: int):
     """Get processing status for a file. Returns None if not found."""
-    project_file = db.query(ProjectFile).filter(
-        ProjectFile.id == file_id,
-        ProjectFile.project_id == project_id,
-    ).first()
+    project_file = (
+        db.query(ProjectFile)
+        .filter(
+            ProjectFile.id == file_id,
+            ProjectFile.project_id == project_id,
+        )
+        .first()
+    )
 
     if not project_file:
         return None
 
     chunk_count = None
     if project_file.status == "completed" and project_file.document_id:
-        chunk_count = (
-            db.query(Chunk)
-            .filter(Chunk.document_id == project_file.document_id)
-            .count()
-        )
+        chunk_count = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).count()
 
     return {
         "id": project_file.id,
@@ -236,10 +243,14 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
     SQLite chunks/document, and the ProjectFile row itself.
     Returns None if the file record doesn't exist.
     """
-    project_file = db.query(ProjectFile).filter(
-        ProjectFile.id == file_id,
-        ProjectFile.project_id == project_id,
-    ).first()
+    project_file = (
+        db.query(ProjectFile)
+        .filter(
+            ProjectFile.id == file_id,
+            ProjectFile.project_id == project_id,
+        )
+        .first()
+    )
 
     if not project_file:
         return None
@@ -254,9 +265,7 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
     if project_file.document_id:
         try:
             chroma = get_chroma_client()
-            chunks = db.query(Chunk).filter(
-                Chunk.document_id == project_file.document_id
-            ).all()
+            chunks = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).all()
             chroma_ids = [c.chroma_id for c in chunks if c.chroma_id]
             if chroma_ids:
                 chroma.delete_chunks(chroma_ids)

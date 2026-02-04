@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from typing import Dict, Any, Iterable, List
+from collections.abc import Iterable
+from typing import Any
 
 
 def normalize_text(text: str) -> str:
@@ -11,9 +12,9 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", text.lower()).strip()
 
 
-def build_chunk_lookup(chunks: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+def build_chunk_lookup(chunks: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Build a lookup of chunk_id -> {content, source}."""
-    lookup: Dict[str, Dict[str, Any]] = {}
+    lookup: dict[str, dict[str, Any]] = {}
     for chunk in chunks:
         chunk_id = chunk.get("id")
         if not chunk_id:
@@ -26,7 +27,9 @@ def build_chunk_lookup(chunks: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]
     return lookup
 
 
-def evidence_quotes_supported(evidence_quotes: Iterable[str], chunk_contents: Iterable[str]) -> bool:
+def evidence_quotes_supported(
+    evidence_quotes: Iterable[str], chunk_contents: Iterable[str]
+) -> bool:
     """Return True if all evidence quotes appear in the provided chunk contents."""
     quotes = [q for q in (evidence_quotes or []) if q and q.strip()]
     if not quotes:
@@ -48,7 +51,7 @@ def evidence_quotes_supported(evidence_quotes: Iterable[str], chunk_contents: It
 
 def sources_are_credible(
     chunk_ids: Iterable[str],
-    chunk_lookup: Dict[str, Dict[str, Any]],
+    chunk_lookup: dict[str, dict[str, Any]],
     credible_sources: Iterable[str],
     allow_unverified: bool = False,
 ) -> bool:
@@ -76,12 +79,12 @@ def sources_are_credible(
 
 
 def filter_grounded_items(
-    items: List[Dict[str, Any]],
-    chunks: List[Dict[str, Any]],
+    items: list[dict[str, Any]],
+    chunks: list[dict[str, Any]],
     require_credible_sources: bool = False,
     credible_sources: Iterable[str] = None,
     allow_unverified_sources: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     Filter extracted items to those grounded in retrieved chunks.
 
@@ -95,7 +98,7 @@ def filter_grounded_items(
     chunk_lookup = build_chunk_lookup(chunks)
     chunk_ids_set = set(chunk_lookup.keys())
 
-    grounded_items: List[Dict[str, Any]] = []
+    grounded_items: list[dict[str, Any]] = []
     for item in items:
         source_chunk_ids = item.get("source_chunk_ids") or []
         if isinstance(source_chunk_ids, str):
@@ -107,7 +110,9 @@ def filter_grounded_items(
         if not source_chunk_ids or any(cid not in chunk_ids_set for cid in source_chunk_ids):
             continue
 
-        chunk_contents = [chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup]
+        chunk_contents = [
+            chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup
+        ]
         if not evidence_quotes_supported(evidence_quotes, chunk_contents):
             continue
 

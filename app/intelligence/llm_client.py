@@ -3,25 +3,26 @@ LLM Client for RAG-based information extraction.
 Supports Ollama (local) and HuggingFace Inference API.
 """
 
-import os
 import json
-import requests
-from typing import Optional, Dict, Any, List
+import os
 from abc import ABC, abstractmethod
+from typing import Any
 
-from app.core.config import LLM_PROVIDER, LLM_MODEL
+import requests
+
+from app.core.config import LLM_MODEL, LLM_PROVIDER
 
 
 class BaseLLMClient(ABC):
     """Abstract base class for LLM clients."""
 
     @abstractmethod
-    def generate(self, prompt: str, system_prompt: Optional[str] = None) -> str:
+    def generate(self, prompt: str, system_prompt: str | None = None) -> str:
         """Generate a response from the LLM."""
         pass
 
     @abstractmethod
-    def generate_json(self, prompt: str, system_prompt: Optional[str] = None) -> Dict[str, Any]:
+    def generate_json(self, prompt: str, system_prompt: str | None = None) -> dict[str, Any]:
         """Generate a JSON response from the LLM."""
         pass
 
@@ -33,7 +34,7 @@ class OllamaClient(BaseLLMClient):
         self.model = model or LLM_MODEL or "llama3.1"
         self.base_url = base_url or os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
-    def generate(self, prompt: str, system_prompt: Optional[str] = None) -> str:
+    def generate(self, prompt: str, system_prompt: str | None = None) -> str:
         """Generate a response using Ollama."""
         url = f"{self.base_url}/api/generate"
 
@@ -55,7 +56,7 @@ class OllamaClient(BaseLLMClient):
             print(f"Ollama request failed: {e}")
             return ""
 
-    def generate_json(self, prompt: str, system_prompt: Optional[str] = None) -> Dict[str, Any]:
+    def generate_json(self, prompt: str, system_prompt: str | None = None) -> dict[str, Any]:
         """Generate a JSON response using Ollama."""
         url = f"{self.base_url}/api/generate"
 
@@ -96,7 +97,7 @@ class HuggingFaceClient(BaseLLMClient):
         self.api_token = os.getenv("HUGGINGFACE_API_TOKEN")
         self.api_url = f"https://api-inference.huggingface.co/models/{self.model}"
 
-    def generate(self, prompt: str, system_prompt: Optional[str] = None) -> str:
+    def generate(self, prompt: str, system_prompt: str | None = None) -> str:
         """Generate a response using HuggingFace Inference API."""
         headers = {"Authorization": f"Bearer {self.api_token}"}
 
@@ -110,7 +111,7 @@ class HuggingFaceClient(BaseLLMClient):
                 "max_new_tokens": 1024,
                 "temperature": 0.3,
                 "return_full_text": False,
-            }
+            },
         }
 
         try:
@@ -125,7 +126,7 @@ class HuggingFaceClient(BaseLLMClient):
             print(f"HuggingFace request failed: {e}")
             return ""
 
-    def generate_json(self, prompt: str, system_prompt: Optional[str] = None) -> Dict[str, Any]:
+    def generate_json(self, prompt: str, system_prompt: str | None = None) -> dict[str, Any]:
         """Generate a JSON response using HuggingFace."""
         json_prompt = f"{prompt}\n\nRespond ONLY with valid JSON."
         response_text = self.generate(json_prompt, system_prompt)
@@ -133,8 +134,8 @@ class HuggingFaceClient(BaseLLMClient):
         # Try to extract JSON from response
         try:
             # Find JSON in response
-            start = response_text.find('{')
-            end = response_text.rfind('}') + 1
+            start = response_text.find("{")
+            end = response_text.rfind("}") + 1
             if start != -1 and end > start:
                 return json.loads(response_text[start:end])
             return {}
@@ -471,7 +472,7 @@ IMPORTANT: Transform raw data into readable summaries. Include specific numbers 
 - Use only the ChunkID values shown in the excerpts for source_chunk_ids."""
 
 
-def build_context_from_chunks(chunks: List[Dict[str, Any]], max_tokens: int = 4000) -> str:
+def build_context_from_chunks(chunks: list[dict[str, Any]], max_tokens: int = 4000) -> str:
     """Build a context string from retrieved chunks."""
     context_parts = []
     estimated_tokens = 0

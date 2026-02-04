@@ -8,40 +8,39 @@ import os
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any
 
 import boto3
 from docling.document_converter import DocumentConverter
 from dotenv import load_dotenv
 
-from app.core.config import CREDIBLE_SOURCES, ALLOW_UNVERIFIED_COMPETITIVE_SOURCES, EMBEDDING_MODEL
-from app.db.schema import SessionLocal, Document, Chunk, ProjectFile, ProjectInsight
+from app.core.config import ALLOW_UNVERIFIED_COMPETITIVE_SOURCES, CREDIBLE_SOURCES, EMBEDDING_MODEL
+from app.db.schema import Chunk, Document, ProjectFile, ProjectInsight, SessionLocal
 from app.extraction.chunk.chunker import DocumentChunker
 from app.extraction.document_builder import DocumentBuilder
 from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
 from app.intelligence.grounding import (
-    filter_grounded_items,
     build_chunk_lookup,
+    filter_grounded_items,
 )
 from app.intelligence.llm_client import (
-    get_llm_client,
-    build_context_from_chunks,
-    MOLECULE_EXTRACTION_PROMPT,
     CLINICAL_EXTRACTION_PROMPT,
-    STRATEGIC_EXTRACTION_PROMPT,
-    RISK_EXTRACTION_PROMPT,
-    REGULATORY_EXTRACTION_PROMPT,
-    MANUFACTURING_EXTRACTION_PROMPT,
-    IP_EXTRACTION_PROMPT,
     COMMERCIAL_EXTRACTION_PROMPT,
+    IP_EXTRACTION_PROMPT,
+    MANUFACTURING_EXTRACTION_PROMPT,
+    MOLECULE_EXTRACTION_PROMPT,
+    REGULATORY_EXTRACTION_PROMPT,
+    RISK_EXTRACTION_PROMPT,
+    STRATEGIC_EXTRACTION_PROMPT,
+    build_context_from_chunks,
+    get_llm_client,
 )
 from app.models.chroma_client import ChromaClient
 
 # Configure logging for pipeline
 logger = logging.getLogger(__name__)
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 
 # Load environment variables
@@ -85,7 +84,7 @@ class DocumentProcessor:
 
     def _get_llm_client(self):
         """Lazy load LLM client."""
-        if not hasattr(self, '_llm_client') or self._llm_client is None:
+        if not hasattr(self, "_llm_client") or self._llm_client is None:
             self._llm_client = get_llm_client()
         return self._llm_client
 
@@ -96,11 +95,7 @@ class DocumentProcessor:
         return self.converter
 
     def _update_file_status(
-        self,
-        db,
-        project_file_id: int,
-        status: str,
-        error_message: Optional[str] = None
+        self, db, project_file_id: int, status: str, error_message: str | None = None
     ):
         """Update the processing status of a project file."""
         project_file = db.query(ProjectFile).filter(ProjectFile.id == project_file_id).first()
@@ -121,7 +116,7 @@ class DocumentProcessor:
             logger.error(f"Error downloading from S3: {e}")
             return False
 
-    def parse_document(self, file_path: str) -> Dict[str, Any]:
+    def parse_document(self, file_path: str) -> dict[str, Any]:
         """Parse document using Docling and return structured output."""
         converter = self._get_converter()
         result = converter.convert(file_path)
@@ -132,69 +127,65 @@ class DocumentProcessor:
 
         # Convert to dict format expected by chunker
         return {
-            'metadata': {
-                'title': structured_doc.metadata.title,
-                'authors': structured_doc.metadata.authors,
-                'source': structured_doc.metadata.source,
-                'page_count': structured_doc.metadata.page_count,
-                'created_at': structured_doc.metadata.created_at,
-                'parser': structured_doc.metadata.parser,
+            "metadata": {
+                "title": structured_doc.metadata.title,
+                "authors": structured_doc.metadata.authors,
+                "source": structured_doc.metadata.source,
+                "page_count": structured_doc.metadata.page_count,
+                "created_at": structured_doc.metadata.created_at,
+                "parser": structured_doc.metadata.parser,
             },
-            'sections': [
+            "sections": [
                 {
-                    'id': s.id,
-                    'heading': s.heading,
-                    'level': s.level,
-                    'pages': s.pages,
-                    'content_blocks': [
+                    "id": s.id,
+                    "heading": s.heading,
+                    "level": s.level,
+                    "pages": s.pages,
+                    "content_blocks": [
                         {
-                            'type': cb.type,
-                            'page': cb.page,
-                            'order': cb.order,
-                            'text': cb.text,
-                            'table_id': cb.table_id,
-                            'image_id': cb.image_id,
-                            'position': cb.position,
+                            "type": cb.type,
+                            "page": cb.page,
+                            "order": cb.order,
+                            "text": cb.text,
+                            "table_id": cb.table_id,
+                            "image_id": cb.image_id,
+                            "position": cb.position,
                         }
                         for cb in s.content_blocks
                     ],
-                    'children': [],
+                    "children": [],
                 }
                 for s in structured_doc.sections
             ],
-            'tables': {
+            "tables": {
                 tid: {
-                    'id': t.id,
-                    'page': t.page,
-                    'caption': t.caption,
-                    'structure': t.structure,
-                    'raw_markdown': t.raw_markdown,
-                    'source': t.source,
+                    "id": t.id,
+                    "page": t.page,
+                    "caption": t.caption,
+                    "structure": t.structure,
+                    "raw_markdown": t.raw_markdown,
+                    "source": t.source,
                 }
                 for tid, t in structured_doc.tables.items()
             },
-            'images': {
+            "images": {
                 iid: {
-                    'id': i.id,
-                    'page': i.page,
-                    'role': i.role,
-                    'caption': i.caption,
+                    "id": i.id,
+                    "page": i.page,
+                    "role": i.role,
+                    "caption": i.caption,
                 }
                 for iid, i in structured_doc.images.items()
-            }
+            },
         }
 
-    def chunk_document(self, structured_doc: Dict[str, Any]) -> Dict[str, Any]:
+    def chunk_document(self, structured_doc: dict[str, Any]) -> dict[str, Any]:
         """Chunk the structured document."""
         chunker = DocumentChunker(chunk_size=500, chunk_overlap=50)
         return chunker.chunk_document(structured_doc)
 
     def vectorize_and_store(
-        self,
-        chunked_data: Dict[str, Any],
-        project_id: int,
-        document_id: int,
-        source: str
+        self, chunked_data: dict[str, Any], project_id: int, document_id: int, source: str
     ) -> int:
         """
         Generate embeddings and store chunks in ChromaDB and SQLite.
@@ -216,26 +207,28 @@ class DocumentProcessor:
             for idx, chunk_data in enumerate(chunks):
                 # Determine if this is a key finding
                 is_key_finding = (
-                    chunk_data.get("is_key_finding", False) or
-                    chunk_data.get("section_id") in key_finding_section_ids
+                    chunk_data.get("is_key_finding", False)
+                    or chunk_data.get("section_id") in key_finding_section_ids
                 )
 
                 chunk_id = f"proj_{project_id}_doc_{document_id}_chunk_{idx}"
-                all_chunks.append({
-                    "id": chunk_id,
-                    "chunk_index": idx,
-                    "chunk_type": chunk_data.get("chunk_type", "text"),
-                    "content": chunk_data.get("content", ""),
-                    "is_key_finding": is_key_finding,
-                    "metadata": {
-                        "section_id": chunk_data.get("section_id"),
-                        "section_heading": chunk_data.get("section_heading"),
-                        "start_page": chunk_data.get("start_page"),
-                        "end_page": chunk_data.get("end_page"),
-                        "token_count": chunk_data.get("token_count"),
-                        "source": source
+                all_chunks.append(
+                    {
+                        "id": chunk_id,
+                        "chunk_index": idx,
+                        "chunk_type": chunk_data.get("chunk_type", "text"),
+                        "content": chunk_data.get("content", ""),
+                        "is_key_finding": is_key_finding,
+                        "metadata": {
+                            "section_id": chunk_data.get("section_id"),
+                            "section_heading": chunk_data.get("section_heading"),
+                            "start_page": chunk_data.get("start_page"),
+                            "end_page": chunk_data.get("end_page"),
+                            "token_count": chunk_data.get("token_count"),
+                            "source": source,
+                        },
                     }
-                })
+                )
 
             if not all_chunks:
                 return 0
@@ -266,10 +259,7 @@ class DocumentProcessor:
 
             # Store in ChromaDB
             chroma_client.add_chunks(
-                ids=chroma_ids,
-                embeddings=embeddings,
-                documents=texts,
-                metadatas=chroma_metadatas
+                ids=chroma_ids, embeddings=embeddings, documents=texts, metadatas=chroma_metadatas
             )
 
             # Store in SQLite
@@ -284,7 +274,7 @@ class DocumentProcessor:
                     is_key_finding=chunk["is_key_finding"],
                     chroma_id=chunk["id"],
                     embedding_model=EMBEDDING_MODEL,
-                    created_at=datetime.utcnow()
+                    created_at=datetime.utcnow(),
                 )
                 db.add(db_chunk)
 
@@ -294,7 +284,7 @@ class DocumentProcessor:
         finally:
             db.close()
 
-    def extract_insights(self, project_id: int, source_filename: str) -> Dict[str, int]:
+    def extract_insights(self, project_id: int, source_filename: str) -> dict[str, int]:
         """
         Run LLM extraction for all categories and store insights in database.
         This is called after document processing to extract structured insights.
@@ -309,9 +299,9 @@ class DocumentProcessor:
 
         # Clear existing insights for this project to avoid duplicates on re-processing
         try:
-            deleted_count = db.query(ProjectInsight).filter(
-                ProjectInsight.project_id == project_id
-            ).delete()
+            deleted_count = (
+                db.query(ProjectInsight).filter(ProjectInsight.project_id == project_id).delete()
+            )
             db.commit()
             if deleted_count > 0:
                 logger.info(f"Cleared {deleted_count} existing insights for project {project_id}")
@@ -330,7 +320,7 @@ class DocumentProcessor:
                 ],
                 "prompt": CLINICAL_EXTRACTION_PROMPT,
                 "system_prompt": "You are a clinical trials expert. Extract and summarize clinical information clearly. Transform raw data into readable insights.",
-                "result_key": "highlights"
+                "result_key": "highlights",
             },
             "regulatory": {
                 "insight_type": "finding",
@@ -341,7 +331,7 @@ class DocumentProcessor:
                 ],
                 "prompt": REGULATORY_EXTRACTION_PROMPT,
                 "system_prompt": "You are a pharmaceutical regulatory affairs expert. Extract and summarize regulatory information clearly.",
-                "result_key": "items"
+                "result_key": "items",
             },
             "manufacturing": {
                 "insight_type": "finding",
@@ -352,7 +342,7 @@ class DocumentProcessor:
                 ],
                 "prompt": MANUFACTURING_EXTRACTION_PROMPT,
                 "system_prompt": "You are a pharmaceutical manufacturing expert. Extract and summarize CMC information clearly.",
-                "result_key": "items"
+                "result_key": "items",
             },
             "ip": {
                 "insight_type": "finding",
@@ -363,7 +353,7 @@ class DocumentProcessor:
                 ],
                 "prompt": IP_EXTRACTION_PROMPT,
                 "system_prompt": "You are a pharmaceutical IP expert. Extract and summarize intellectual property information clearly.",
-                "result_key": "items"
+                "result_key": "items",
             },
             "commercial": {
                 "insight_type": "finding",
@@ -374,7 +364,7 @@ class DocumentProcessor:
                 ],
                 "prompt": COMMERCIAL_EXTRACTION_PROMPT,
                 "system_prompt": "You are a pharmaceutical commercial strategy expert. Extract and summarize market information clearly.",
-                "result_key": "items"
+                "result_key": "items",
             },
             "strategic": {
                 "insight_type": "highlight",
@@ -385,7 +375,7 @@ class DocumentProcessor:
                 ],
                 "prompt": STRATEGIC_EXTRACTION_PROMPT,
                 "system_prompt": "You are a biotech strategy consultant. Extract strategic insights clearly.",
-                "result_key": "highlights"
+                "result_key": "highlights",
             },
             "risk": {
                 "insight_type": "risk",
@@ -396,7 +386,7 @@ class DocumentProcessor:
                 ],
                 "prompt": RISK_EXTRACTION_PROMPT,
                 "system_prompt": "You are a pharmaceutical risk analyst. Identify and clearly describe risks.",
-                "result_key": "risks"
+                "result_key": "risks",
             },
             "molecule": {
                 "insight_type": "info",
@@ -407,7 +397,7 @@ class DocumentProcessor:
                 ],
                 "prompt": MOLECULE_EXTRACTION_PROMPT,
                 "system_prompt": "You are a pharmaceutical analyst expert. Extract molecule/drug information clearly.",
-                "result_key": None  # Special handling for molecule
+                "result_key": None,  # Special handling for molecule
             },
         }
 
@@ -426,7 +416,7 @@ class DocumentProcessor:
                                 query_text=query,
                                 vectorizer=vectorizer,
                                 n_results=5,
-                                where={"project_id": str(project_id)}
+                                where={"project_id": str(project_id)},
                             )
 
                             if results["ids"] and len(results["ids"]) > 0:
@@ -434,12 +424,14 @@ class DocumentProcessor:
                                     chunk_id = results["ids"][0][i]
                                     if chunk_id not in seen_ids:
                                         seen_ids.add(chunk_id)
-                                        relevant_chunks.append({
-                                            "id": chunk_id,
-                                            "content": results["documents"][0][i],
-                                            "metadata": results["metadatas"][0][i],
-                                            "distance": results["distances"][0][i]
-                                        })
+                                        relevant_chunks.append(
+                                            {
+                                                "id": chunk_id,
+                                                "content": results["documents"][0][i],
+                                                "metadata": results["metadatas"][0][i],
+                                                "distance": results["distances"][0][i],
+                                            }
+                                        )
                         except Exception as e:
                             logger.warning(f"Search error for {category}: {e}")
                             continue
@@ -457,7 +449,9 @@ class DocumentProcessor:
 
                     # Run LLM extraction
                     prompt = config["prompt"].format(context=context)
-                    extracted_data = llm.generate_json(prompt, system_prompt=config["system_prompt"])
+                    extracted_data = llm.generate_json(
+                        prompt, system_prompt=config["system_prompt"]
+                    )
 
                     # Handle molecule specially (single object, not array)
                     if category == "molecule":
@@ -484,8 +478,8 @@ class DocumentProcessor:
                                 insight_type="info",
                                 title=extracted_data.get("name", "Drug Information"),
                                 content=f"Mechanism: {extracted_data.get('mechanism_of_action', 'Not specified')}. "
-                                        f"Target: {extracted_data.get('target', 'Not specified')}. "
-                                        f"Indication: {extracted_data.get('indication', 'Not specified')}.",
+                                f"Target: {extracted_data.get('target', 'Not specified')}. "
+                                f"Indication: {extracted_data.get('indication', 'Not specified')}.",
                                 importance="high",
                                 extra_data={
                                     "name": extracted_data.get("name"),
@@ -494,12 +488,14 @@ class DocumentProcessor:
                                     "indication": extracted_data.get("indication"),
                                     "phase": extracted_data.get("phase"),
                                     "chemical_class": extracted_data.get("chemical_class"),
-                                    "route_of_administration": extracted_data.get("route_of_administration"),
+                                    "route_of_administration": extracted_data.get(
+                                        "route_of_administration"
+                                    ),
                                     "key_findings": extracted_data.get("key_findings", []),
                                     "evidence_quotes": evidence_quotes,
                                     "source_chunk_ids": source_chunk_ids,
                                     "source": source_filename,
-                                }
+                                },
                             )
                             db.add(insight)
                             insights_count[category] = 1
@@ -525,7 +521,9 @@ class DocumentProcessor:
                         if not content:
                             continue
 
-                        title = item.get("title", item.get("category", f"{category.title()} Finding"))
+                        title = item.get(
+                            "title", item.get("category", f"{category.title()} Finding")
+                        )
 
                         insight = ProjectInsight(
                             project_id=project_id,
@@ -533,7 +531,9 @@ class DocumentProcessor:
                             insight_type=config["insight_type"],
                             title=title[:500] if title else None,
                             content=content,
-                            importance=item.get("importance", item.get("severity", "medium")).lower(),
+                            importance=item.get(
+                                "importance", item.get("severity", "medium")
+                            ).lower(),
                             extra_data={
                                 "source": source_filename,
                                 "trial_phase": item.get("trial_phase"),
@@ -547,7 +547,7 @@ class DocumentProcessor:
                                 "tags": item.get("tags", []),
                                 "evidence_quotes": item.get("evidence_quotes", []),
                                 "source_chunk_ids": item.get("source_chunk_ids", []),
-                            }
+                            },
                         )
                         db.add(insight)
                         count += 1
@@ -569,7 +569,7 @@ class DocumentProcessor:
         finally:
             db.close()
 
-    def process_file(self, project_file_id: int, project_id: int) -> Dict[str, Any]:
+    def process_file(self, project_file_id: int, project_id: int) -> dict[str, Any]:
         """
         Process a single file through the full pipeline.
 
@@ -593,39 +593,44 @@ class DocumentProcessor:
 
             # Create temp file for download
             with tempfile.NamedTemporaryFile(
-                suffix=Path(project_file.filename).suffix,
-                delete=False
+                suffix=Path(project_file.filename).suffix, delete=False
             ) as tmp_file:
                 temp_path = tmp_file.name
 
             try:
                 # Step 1: Download from S3
                 if not self.download_from_s3(project_file.s3_key, temp_path):
-                    self._update_file_status(db, project_file_id, "failed", "Failed to download from S3")
+                    self._update_file_status(
+                        db, project_file_id, "failed", "Failed to download from S3"
+                    )
                     return {"success": False, "error": "S3 download failed"}
 
                 # Step 2: Parse with Docling
                 try:
                     structured_doc = self.parse_document(temp_path)
                 except Exception as e:
-                    self._update_file_status(db, project_file_id, "failed", f"Parsing failed: {str(e)}")
+                    self._update_file_status(
+                        db, project_file_id, "failed", f"Parsing failed: {str(e)}"
+                    )
                     return {"success": False, "error": f"Document parsing failed: {str(e)}"}
 
                 # Step 3: Chunk the document
                 try:
                     chunked_data = self.chunk_document(structured_doc)
                 except Exception as e:
-                    self._update_file_status(db, project_file_id, "failed", f"Chunking failed: {str(e)}")
+                    self._update_file_status(
+                        db, project_file_id, "failed", f"Chunking failed: {str(e)}"
+                    )
                     return {"success": False, "error": f"Document chunking failed: {str(e)}"}
 
                 # Step 4: Create Document record
                 doc = Document(
                     filename=project_file.filename,
                     filepath=project_file.s3_key,
-                    doc_type=Path(project_file.filename).suffix.lstrip('.'),
+                    doc_type=Path(project_file.filename).suffix.lstrip("."),
                     category="uploaded",
                     page_count=structured_doc.get("metadata", {}).get("page_count", 0),
-                    status="processed"
+                    status="processed",
                 )
                 db.add(doc)
                 db.commit()
@@ -641,10 +646,12 @@ class DocumentProcessor:
                         chunked_data,
                         project_id=project_id,
                         document_id=doc.id,
-                        source=project_file.filename
+                        source=project_file.filename,
                     )
                 except Exception as e:
-                    self._update_file_status(db, project_file_id, "failed", f"Vectorization failed: {str(e)}")
+                    self._update_file_status(
+                        db, project_file_id, "failed", f"Vectorization failed: {str(e)}"
+                    )
                     return {"success": False, "error": f"Vectorization failed: {str(e)}"}
 
                 # Step 6: Extract insights using LLM
@@ -666,7 +673,7 @@ class DocumentProcessor:
                     "document_id": doc.id,
                     "chunk_count": chunk_count,
                     "insights_count": insights_count,
-                    "summary": chunked_data.get("summary", {})
+                    "summary": chunked_data.get("summary", {}),
                 }
 
             finally:

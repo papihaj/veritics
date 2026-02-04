@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.endpoints import auth, projects, files
+from app.api.endpoints import auth, files, projects
 
 app = FastAPI(title="Diligence Blank API")
 
