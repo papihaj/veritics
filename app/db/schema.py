@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, JSON, DateTime, Text, ForeignKey, Boolean
+from sqlalchemy import create_engine, Column, Integer, String, JSON, DateTime, Text, ForeignKey, Boolean, Index
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
 from datetime import datetime
@@ -10,6 +10,9 @@ Base = declarative_base()
 class Project(Base):
     """A diligence project containing multiple documents for analysis."""
     __tablename__ = "projects"
+    __table_args__ = (
+        Index("ix_projects_user_id", "user_id"),
+    )
 
     id = Column(Integer, primary_key=True)
     user_id = Column(String(255), nullable=False)
@@ -27,6 +30,9 @@ class Project(Base):
 class ProjectFile(Base):
     """A file uploaded to a project, tracking processing status."""
     __tablename__ = "project_files"
+    __table_args__ = (
+        Index("ix_project_files_project_status", "project_id", "status"),
+    )
 
     id = Column(Integer, primary_key=True)
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
@@ -69,6 +75,10 @@ class Extraction(Base):
 class ProjectInsight(Base):
     """LLM-extracted insights for a project, organized by category."""
     __tablename__ = "project_insights"
+    __table_args__ = (
+        Index("ix_project_insights_project_category", "project_id", "category"),
+        Index("ix_project_insights_project_importance", "project_id", "importance"),
+    )
 
     id = Column(Integer, primary_key=True)
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
@@ -86,6 +96,11 @@ class ProjectInsight(Base):
 
 class Chunk(Base):
     __tablename__ = "chunks"
+    __table_args__ = (
+        Index("ix_chunks_project_key_finding", "project_id", "is_key_finding"),
+        Index("ix_chunks_document_id", "document_id"),
+    )
+
     id = Column(Integer, primary_key=True)
     document_id = Column(Integer, ForeignKey("documents.id"), nullable=True)
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=True)

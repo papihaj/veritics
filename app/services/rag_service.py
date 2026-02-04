@@ -4,8 +4,8 @@ from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 
 from app.db.schema import Chunk, ProjectInsight
-from app.extraction.vectorizer import Vectorizer
-from app.models.chroma_client import ChromaClient
+from app.extraction.vectorizer import Vectorizer, get_vectorizer
+from app.models.chroma_client import ChromaClient, get_chroma_client
 from app.core.config import CREDIBLE_SOURCES, ALLOW_UNVERIFIED_COMPETITIVE_SOURCES
 from app.intelligence.llm_client import (
     get_llm_client,
@@ -19,8 +19,6 @@ from app.intelligence.llm_client import (
 from app.intelligence.grounding import (
     filter_grounded_items,
     build_chunk_lookup,
-    evidence_quotes_supported,
-    sources_are_credible,
 )
 
 # ---------------------------------------------------------------------------
@@ -98,58 +96,18 @@ def _search_chunks(
     return chunks
 
 
-def _filter_stored_insights(
-    insights: List[ProjectInsight],
-    require_credible_sources: bool = False,
-) -> List[ProjectInsight]:
-    """Filter stored insights to only those grounded in document chunks."""
+def _filter_stored_insights(insights: List[ProjectInsight]) -> List[ProjectInsight]:
+    """
+    Filter stored insights. Since insights are already grounded during extraction
+    in pipeline.py (via filter_grounded_items), we skip expensive re-validation.
+    Just return all insights that have content.
+    """
     if not insights:
         return []
 
-    chroma_client = ChromaClient()
-    filtered: List[ProjectInsight] = []
-
-    for ins in insights:
-        extra = ins.extra_data or {}
-        source_chunk_ids = extra.get("source_chunk_ids") or []
-        if isinstance(source_chunk_ids, str):
-            source_chunk_ids = [source_chunk_ids]
-        evidence_quotes = extra.get("evidence_quotes") or []
-        if isinstance(evidence_quotes, str):
-            evidence_quotes = [evidence_quotes]
-
-        if not source_chunk_ids or not evidence_quotes:
-            continue
-
-        try:
-            chunk_data = chroma_client.get_by_ids(source_chunk_ids)
-        except Exception:
-            continue
-
-        chunk_contents = chunk_data.get("documents", []) or []
-        chunk_metadatas = chunk_data.get("metadatas", []) or []
-
-        if not evidence_quotes_supported(evidence_quotes, chunk_contents):
-            continue
-
-        if require_credible_sources:
-            chunk_lookup = {}
-            for idx, chunk_id in enumerate(source_chunk_ids):
-                chunk_lookup[chunk_id] = {
-                    "content": chunk_contents[idx] if idx < len(chunk_contents) else "",
-                    "source": (chunk_metadatas[idx] or {}).get("source", "") if idx < len(chunk_metadatas) else "",
-                }
-            if not sources_are_credible(
-                source_chunk_ids,
-                chunk_lookup,
-                CREDIBLE_SOURCES,
-                allow_unverified=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
-            ):
-                continue
-
-        filtered.append(ins)
-
-    return filtered
+    # Insights are already validated during extraction in pipeline.py
+    # Just return insights that have content (basic sanity check)
+    return [ins for ins in insights if ins.content]
 
 
 # ---------------------------------------------------------------------------
@@ -251,8 +209,8 @@ def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
         ]
 
     # --- fallback: on-demand RAG extraction ---
-    vectorizer = Vectorizer()
-    chroma_client = ChromaClient()
+    vectorizer = get_vectorizer()
+    chroma_client = get_chroma_client()
 
     risk_chunks = _search_chunks(
         project_id,
@@ -298,10 +256,37 @@ def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
     ]
 
 
-def get_molecule_data(project_id: int) -> Optional[Dict[str, Any]]:
-    """Extract molecule/drug data via RAG. Returns None when no relevant chunks exist."""
-    vectorizer = Vectorizer()
-    chroma_client = ChromaClient()
+def get_molecule_data(db: Session, project_id: int) -> Optional[Dict[str, Any]]:
+    """Return molecule/drug data from stored insights, falling back to on-demand RAG."""
+    # First check for stored molecule insights
+    insight = (
+        db.query(ProjectInsight)
+        .filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "molecule",
+        )
+        .first()
+    )
+
+    if insight and insight.extra_data:
+        extra = insight.extra_data
+        return {
+            "name": extra.get("name"),
+            "mechanism": extra.get("mechanism"),
+            "target": extra.get("target"),
+            "indication": extra.get("indication"),
+            "phase": extra.get("phase"),
+            "chemical_class": extra.get("chemical_class"),
+            "route_of_administration": extra.get("route_of_administration"),
+            "key_findings": extra.get("key_findings", []),
+            "evidence_quotes": extra.get("evidence_quotes", []),
+            "source_chunk_ids": extra.get("source_chunk_ids", []),
+            "chunks": [],  # Chunks not stored, but not needed for display
+        }
+
+    # --- fallback: on-demand RAG extraction ---
+    vectorizer = get_vectorizer()
+    chroma_client = get_chroma_client()
 
     molecule_chunks = _search_chunks(
         project_id,
@@ -402,8 +387,8 @@ def get_clinical_highlights(db: Session, project_id: int) -> List[Dict[str, Any]
         ]
 
     # --- fallback: on-demand RAG extraction ---
-    vectorizer = Vectorizer()
-    chroma_client = ChromaClient()
+    vectorizer = get_vectorizer()
+    chroma_client = get_chroma_client()
 
     clinical_chunks = _search_chunks(
         project_id,
@@ -474,11 +459,8 @@ def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any
         .all()
     )
 
-    filtered: List[ProjectInsight] = []
-    for ins in insights:
-        require_credible = ins.category in ("commercial", "strategic")
-        filtered.extend(_filter_stored_insights([ins], require_credible_sources=require_credible))
-    insights = filtered
+    # Insights are already grounded during extraction in pipeline.py
+    insights = _filter_stored_insights(insights)
     if insights:
         return [
             {
@@ -495,8 +477,8 @@ def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any
         ]
 
     # --- fallback: on-demand RAG extraction ---
-    vectorizer = Vectorizer()
-    chroma_client = ChromaClient()
+    vectorizer = get_vectorizer()
+    chroma_client = get_chroma_client()
 
     strategic_chunks = _search_chunks(
         project_id,
@@ -573,7 +555,8 @@ def get_asset_sections(db: Session, project_id: int) -> List[Dict[str, Any]]:
         )
         .all()
     )
-    insights = _filter_stored_insights(insights, require_credible_sources=True)
+    # Insights are already grounded during extraction in pipeline.py
+    insights = _filter_stored_insights(insights)
 
     # Group by category
     category_items = {}

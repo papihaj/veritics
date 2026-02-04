@@ -36,7 +36,9 @@ import {
   StrategicHighlight,
   Risk,
   KeyFinding,
+  projectsApi,
 } from "@/lib/api";
+import { PDFViewer } from "@/components/PDFViewer";
 
 // Types for the UI structure
 interface Document {
@@ -54,6 +56,7 @@ interface KeyParameter {
   parameter: string;
   value: string;
   sourceReference?: string;
+  page?: number;
 }
 
 interface KeyFindingItem {
@@ -162,10 +165,12 @@ function CategorySection({
   data,
   isExpanded,
   onToggle,
+  onSourceClick,
 }: {
   data: CategoryData;
   isExpanded: boolean;
   onToggle: () => void;
+  onSourceClick?: (source: string, page?: number) => void;
 }) {
   const config = categoryConfig[data.category] || {
     icon: <FileText className="w-5 h-5" />,
@@ -300,12 +305,14 @@ function CategorySection({
                         </td>
                         <td className="py-3 px-4">
                           {param.sourceReference ? (
-                            <a
-                              href="#"
-                              className="text-sm text-blue-600 hover:underline"
+                            <button
+                              onClick={() => onSourceClick?.(param.sourceReference!, param.page)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-full transition-colors cursor-pointer"
                             >
-                              {param.sourceReference}
-                            </a>
+                              <FileText className="w-3 h-3" />
+                              <span className="truncate max-w-[120px]">{param.sourceReference}</span>
+                              {param.page && <span className="text-blue-500">p.{param.page}</span>}
+                            </button>
                           ) : (
                             <span className="text-sm text-gray-400">—</span>
                           )}

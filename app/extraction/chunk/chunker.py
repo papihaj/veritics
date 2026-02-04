@@ -206,13 +206,13 @@ class DocumentChunker:
             all_chunks.append(table_chunk)
             table_counter += 1
         
-        # Mark key findings
+        # Mark key findings - O(n) instead of O(n*m)
+        key_finding_section_ids = {f["section_id"] for f in key_findings}
         key_finding_ids = set()
-        for finding in key_findings:
-            for chunk in all_chunks:
-                if chunk.section_id == finding["section_id"]:
-                    chunk.is_key_finding = True
-                    key_finding_ids.add(chunk.id)
+        for chunk in all_chunks:
+            if chunk.section_id in key_finding_section_ids:
+                chunk.is_key_finding = True
+                key_finding_ids.add(chunk.id)
         
         return {
             "metadata": {

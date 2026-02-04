@@ -1,8 +1,52 @@
+import logging
 from sqlalchemy.orm import Session
+from sqlalchemy import func
+from typing import Dict, Optional, List
 
 from app.db.schema import Project, ProjectFile, Document, Chunk, ProjectInsight
-from app.models.chroma_client import ChromaClient
+from app.models.chroma_client import get_chroma_client
 from app.services.s3_service import delete_file as s3_delete
+
+logger = logging.getLogger(__name__)
+
+
+def _get_molecule_phases_batch(db: Session, project_ids: List[int]) -> Dict[int, Optional[str]]:
+    """
+    Get molecule phases for multiple projects in a single query.
+    Returns dict mapping project_id -> phase (or None).
+    """
+    if not project_ids:
+        return {}
+
+    insights = db.query(ProjectInsight).filter(
+        ProjectInsight.project_id.in_(project_ids),
+        ProjectInsight.category == "molecule"
+    ).all()
+
+    phases = {}
+    for insight in insights:
+        if insight.extra_data:
+            phases[insight.project_id] = insight.extra_data.get("phase")
+
+    return phases
+
+
+def _get_file_counts_batch(db: Session, project_ids: List[int]) -> Dict[int, int]:
+    """
+    Get file counts for multiple projects in a single query.
+    Returns dict mapping project_id -> count.
+    """
+    if not project_ids:
+        return {}
+
+    counts = db.query(
+        ProjectFile.project_id,
+        func.count(ProjectFile.id).label("count")
+    ).filter(
+        ProjectFile.project_id.in_(project_ids)
+    ).group_by(ProjectFile.project_id).all()
+
+    return {project_id: count for project_id, count in counts}
 
 
 def create_project(db: Session, user_id: str, name: str, description: str = None):
@@ -24,34 +68,29 @@ def create_project(db: Session, user_id: str, name: str, description: str = None
 def get_projects(db: Session, user_id: str):
     """Get all projects for a user with file counts and molecule phase."""
     projects = db.query(Project).filter(Project.user_id == user_id).all()
-    result = []
 
-    for proj in projects:
-        # Get molecule phase from project insights if available
-        phase = None
-        molecule_insight = db.query(ProjectInsight).filter(
-            ProjectInsight.project_id == proj.id,
-            ProjectInsight.category == "molecule"
-        ).first()
+    if not projects:
+        return []
 
-        if molecule_insight and molecule_insight.extra_data:
-            phase = molecule_insight.extra_data.get("phase")
+    # Batch fetch molecule phases and file counts (2 queries instead of 2N)
+    project_ids = [p.id for p in projects]
+    phases = _get_molecule_phases_batch(db, project_ids)
+    file_counts = _get_file_counts_batch(db, project_ids)
 
-        result.append({
+    return [
+        {
             "id": proj.id,
             "name": proj.name,
             "description": proj.description,
             "status": proj.status or "active",
             "team_members": proj.team_members or [],
-            "phase": phase,
+            "phase": phases.get(proj.id),
             "created_at": proj.created_at,
             "updated_at": proj.updated_at,
-            "file_count": db.query(ProjectFile)
-            .filter(ProjectFile.project_id == proj.id)
-            .count(),
-        })
-
-    return result
+            "file_count": file_counts.get(proj.id, 0),
+        }
+        for proj in projects
+    ]
 
 
 def get_project_with_files(db: Session, project_id: int, user_id: str):
@@ -65,16 +104,7 @@ def get_project_with_files(db: Session, project_id: int, user_id: str):
         return None
 
     files = db.query(ProjectFile).filter(ProjectFile.project_id == project_id).all()
-
-    # Get molecule phase from project insights if available
-    phase = None
-    molecule_insight = db.query(ProjectInsight).filter(
-        ProjectInsight.project_id == project_id,
-        ProjectInsight.category == "molecule"
-    ).first()
-
-    if molecule_insight and molecule_insight.extra_data:
-        phase = molecule_insight.extra_data.get("phase")
+    phases = _get_molecule_phases_batch(db, [project_id])
 
     return {
         "id": project.id,
@@ -82,7 +112,7 @@ def get_project_with_files(db: Session, project_id: int, user_id: str):
         "description": project.description,
         "status": project.status or "active",
         "team_members": project.team_members or [],
-        "phase": phase,
+        "phase": phases.get(project_id),
         "created_at": project.created_at,
         "updated_at": project.updated_at,
         "files": [
@@ -139,15 +169,7 @@ def update_project(
     db.commit()
     db.refresh(project)
 
-    # Get molecule phase from project insights if available
-    phase = None
-    molecule_insight = db.query(ProjectInsight).filter(
-        ProjectInsight.project_id == project_id,
-        ProjectInsight.category == "molecule"
-    ).first()
-
-    if molecule_insight and molecule_insight.extra_data:
-        phase = molecule_insight.extra_data.get("phase")
+    phases = _get_molecule_phases_batch(db, [project_id])
 
     return {
         "id": project.id,
@@ -155,7 +177,7 @@ def update_project(
         "description": project.description,
         "status": project.status or "active",
         "team_members": project.team_members or [],
-        "phase": phase,
+        "phase": phases.get(project_id),
         "created_at": project.created_at,
         "updated_at": project.updated_at,
     }
@@ -226,12 +248,12 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
     try:
         s3_delete(project_file.s3_key)
     except Exception as e:
-        print(f"Warning: Failed to delete from S3: {e}")
+        logger.warning(f"Failed to delete from S3: {e}")
 
     # ChromaDB + SQLite chunks / document
     if project_file.document_id:
         try:
-            chroma = ChromaClient()
+            chroma = get_chroma_client()
             chunks = db.query(Chunk).filter(
                 Chunk.document_id == project_file.document_id
             ).all()
@@ -239,7 +261,7 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
             if chroma_ids:
                 chroma.delete_chunks(chroma_ids)
         except Exception as e:
-            print(f"Warning: Failed to delete from ChromaDB: {e}")
+            logger.warning(f"Failed to delete from ChromaDB: {e}")
 
         db.query(Chunk).filter(Chunk.document_id == project_file.document_id).delete()
         db.query(Document).filter(Document.id == project_file.document_id).delete()

@@ -447,4 +447,18 @@ export const projectsApi = {
     });
     return response.json();
   },
+
+  async getFileSignedUrl(projectId: number, fileId: number): Promise<{ url: string; filename: string; expires_in: number }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/signed-url`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getSourceUrl(projectId: number, filename: string): Promise<{ url: string; filename: string; file_id: number; expires_in: number }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/source-url?filename=${encodeURIComponent(filename)}`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
 };

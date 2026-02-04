@@ -18,3 +18,22 @@ def upload_file(s3_key: str, file_content: bytes) -> None:
 def delete_file(s3_key: str) -> None:
     """Delete an object from S3."""
     _s3_client.delete_object(Bucket=AWS_BUCKET_NAME, Key=s3_key)
+
+
+def generate_signed_url(s3_key: str, expiration: int = 3600) -> str:
+    """
+    Generate a pre-signed URL to access an S3 object.
+
+    Args:
+        s3_key: The S3 object key
+        expiration: URL expiration time in seconds (default 1 hour)
+
+    Returns:
+        Pre-signed URL string
+    """
+    url = _s3_client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": AWS_BUCKET_NAME, "Key": s3_key},
+        ExpiresIn=expiration,
+    )
+    return url

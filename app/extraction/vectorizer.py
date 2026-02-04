@@ -3,9 +3,15 @@ Vectorizer module for generating embeddings from text chunks.
 Supports multiple embedding providers: HuggingFace, OpenAI, local models.
 """
 
-from typing import List, Dict, Any
+import threading
+from typing import List, Dict, Any, Optional
 from sentence_transformers import SentenceTransformer
 from app.core.config import EMBEDDING_PROVIDER, EMBEDDING_MODEL
+
+
+# Module-level singleton cache for vectorizer instances
+_vectorizer_cache: Dict[str, "Vectorizer"] = {}
+_vectorizer_lock = threading.Lock()
 
 
 class Vectorizer:
@@ -87,24 +93,51 @@ class Vectorizer:
 def prepare_chunk_for_embedding(chunk: Dict[str, Any]) -> str:
     """
     Prepare a standardized chunk for embedding by adding section context.
-    
+
     Args:
         chunk: Standardized chunk with 'content' and 'metadata' fields
-        
+
     Returns:
         Text string optimized for embedding with section context
     """
     parts = []
-    
+
     # Extract section heading from metadata (if exists)
     metadata = chunk.get("metadata", {})
     section_heading = metadata.get("section_heading")
-    
+
     if section_heading:
         parts.append(f"Section: {section_heading}")
-    
+
     # Add main content
     if chunk.get("content"):
         parts.append(chunk["content"])
-    
+
     return "\n".join(parts)
+
+
+def get_vectorizer(provider: Optional[str] = None, model_name: Optional[str] = None) -> Vectorizer:
+    """
+    Get a cached Vectorizer instance (singleton pattern).
+
+    This avoids reloading the 400MB+ embedding model on every request.
+    Thread-safe for concurrent access.
+
+    Args:
+        provider: 'huggingface', 'openai', or 'local' (defaults to config)
+        model_name: Model identifier (defaults to config)
+
+    Returns:
+        Cached Vectorizer instance
+    """
+    provider = provider or EMBEDDING_PROVIDER
+    model_name = model_name or EMBEDDING_MODEL
+    cache_key = f"{provider}:{model_name}"
+
+    if cache_key not in _vectorizer_cache:
+        with _vectorizer_lock:
+            # Double-check inside lock
+            if cache_key not in _vectorizer_cache:
+                _vectorizer_cache[cache_key] = Vectorizer(provider, model_name)
+
+    return _vectorizer_cache[cache_key]

@@ -2,10 +2,16 @@
 Chroma vector database client for storing and retrieving document chunks.
 """
 
+import threading
 from typing import List, Dict, Any, Optional
 import chromadb
 from chromadb.config import Settings
 from app.core.config import CHROMA_DIR, CHROMA_COLLECTION_NAME
+
+
+# Module-level singleton cache for ChromaClient instances
+_chroma_cache: Dict[str, "ChromaClient"] = {}
+_chroma_lock = threading.Lock()
 
 
 class ChromaClient:
@@ -143,6 +149,31 @@ class ChromaClient:
         )
 
 
-def get_chroma_client() -> ChromaClient:
-    """Factory function to get a ChromaClient instance."""
-    return ChromaClient()
+def get_chroma_client(
+    persist_directory: Optional[str] = None,
+    collection_name: Optional[str] = None
+) -> ChromaClient:
+    """
+    Get a cached ChromaClient instance (singleton pattern).
+
+    This avoids creating multiple connections to the same database.
+    Thread-safe for concurrent access.
+
+    Args:
+        persist_directory: Path to store Chroma data (defaults to CHROMA_DIR)
+        collection_name: Name of the collection (defaults to CHROMA_COLLECTION_NAME)
+
+    Returns:
+        Cached ChromaClient instance
+    """
+    persist_dir = persist_directory or str(CHROMA_DIR)
+    coll_name = collection_name or CHROMA_COLLECTION_NAME
+    cache_key = f"{persist_dir}:{coll_name}"
+
+    if cache_key not in _chroma_cache:
+        with _chroma_lock:
+            # Double-check inside lock
+            if cache_key not in _chroma_cache:
+                _chroma_cache[cache_key] = ChromaClient(persist_dir, coll_name)
+
+    return _chroma_cache[cache_key]

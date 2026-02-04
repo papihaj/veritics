@@ -171,6 +171,85 @@ async def delete_project_file(
         raise HTTPException(status_code=500, detail=f"Failed to delete file: {str(e)}")
 
 
+@router.get("/projects/{project_id}/files/{file_id}/signed-url")
+async def get_file_signed_url(
+    project_id: int,
+    file_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Get a signed URL to view/download a project file."""
+    from app.services.s3_service import generate_signed_url
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        file_info = project_service.get_file_status(db, project_id, file_id)
+        if not file_info:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        # Get the s3_key from the project file
+        from app.db.schema import ProjectFile
+        project_file = db.query(ProjectFile).filter(
+            ProjectFile.id == file_id,
+            ProjectFile.project_id == project_id,
+        ).first()
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        signed_url = generate_signed_url(project_file.s3_key)
+
+        return {
+            "url": signed_url,
+            "filename": project_file.filename,
+            "expires_in": 3600,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate signed URL: {str(e)}")
+
+
+@router.get("/projects/{project_id}/source-url")
+async def get_source_url_by_filename(
+    project_id: int,
+    filename: str,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Get a signed URL for a source file by filename."""
+    from app.services.s3_service import generate_signed_url
+    from app.db.schema import ProjectFile
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Find file by filename in this project
+        project_file = db.query(ProjectFile).filter(
+            ProjectFile.project_id == project_id,
+            ProjectFile.filename == filename,
+        ).first()
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        signed_url = generate_signed_url(project_file.s3_key)
+
+        return {
+            "url": signed_url,
+            "filename": project_file.filename,
+            "file_id": project_file.id,
+            "expires_in": 3600,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate signed URL: {str(e)}")
+
+
 # ── Project analysis endpoints ─────────────────────────────────────────────
 
 
@@ -214,11 +293,11 @@ async def get_molecule_data(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """Molecule / drug-compound data via RAG extraction."""
+    """Molecule / drug-compound data from pre-extracted insights."""
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        return {"molecule": rag_service.get_molecule_data(project_id)}
+        return {"molecule": rag_service.get_molecule_data(db, project_id)}
     except HTTPException:
         raise
     except Exception as e:

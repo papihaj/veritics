@@ -5,12 +5,20 @@ Orchestrates: S3 download -> Docling parsing -> Chunking -> Vectorization -> Sto
 
 import os
 import json
+import logging
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional
 import boto3
 from dotenv import load_dotenv
+
+# Configure logging for pipeline
+logger = logging.getLogger(__name__)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
 
 from docling.document_converter import DocumentConverter
 
@@ -113,7 +121,7 @@ class DocumentProcessor:
             self.s3_client.download_file(self.bucket_name, s3_key, local_path)
             return True
         except Exception as e:
-            print(f"Error downloading from S3: {e}")
+            logger.error(f"Error downloading from S3: {e}")
             return False
 
     def parse_document(self, file_path: str) -> Dict[str, Any]:
@@ -302,6 +310,18 @@ class DocumentProcessor:
         llm = self._get_llm_client()
         db = SessionLocal()
 
+        # Clear existing insights for this project to avoid duplicates on re-processing
+        try:
+            deleted_count = db.query(ProjectInsight).filter(
+                ProjectInsight.project_id == project_id
+            ).delete()
+            db.commit()
+            if deleted_count > 0:
+                logger.info(f"Cleared {deleted_count} existing insights for project {project_id}")
+        except Exception as e:
+            logger.warning(f"Failed to clear existing insights: {e}")
+            db.rollback()
+
         # Define extraction categories with their queries and prompts
         extraction_categories = {
             "clinical": {
@@ -424,7 +444,7 @@ class DocumentProcessor:
                                             "distance": results["distances"][0][i]
                                         })
                         except Exception as e:
-                            print(f"Search error for {category}: {e}")
+                            logger.warning(f"Search error for {category}: {e}")
                             continue
 
                     if not relevant_chunks:
@@ -538,14 +558,14 @@ class DocumentProcessor:
                     insights_count[category] = count
 
                 except Exception as e:
-                    print(f"LLM extraction error for {category}: {e}")
+                    logger.error(f"LLM extraction error for {category}: {e}")
                     insights_count[category] = 0
 
             db.commit()
             return insights_count
 
         except Exception as e:
-            print(f"Error in extract_insights: {e}")
+            logger.error(f"Error in extract_insights: {e}")
             db.rollback()
             return insights_count
 
@@ -633,12 +653,12 @@ class DocumentProcessor:
                 # Step 6: Extract insights using LLM
                 insights_count = {}
                 try:
-                    print(f"Starting LLM insight extraction for project {project_id}...")
+                    logger.info(f"Starting LLM insight extraction for project {project_id}...")
                     insights_count = self.extract_insights(project_id, project_file.filename)
-                    print(f"LLM extraction complete: {insights_count}")
+                    logger.info(f"LLM extraction complete: {insights_count}")
                 except Exception as e:
                     # Don't fail the whole pipeline if LLM extraction fails
-                    print(f"Warning: LLM extraction failed (non-fatal): {e}")
+                    logger.warning(f"LLM extraction failed (non-fatal): {e}")
                     insights_count = {"error": str(e)}
 
                 # Update status to completed
@@ -672,5 +692,5 @@ def process_document_async(project_file_id: int, project_id: int):
     """
     processor = DocumentProcessor()
     result = processor.process_file(project_file_id, project_id)
-    print(f"Document processing completed: {result}")
+    logger.info(f"Document processing completed: {result}")
     return result
