@@ -1,163 +1,680 @@
 import { useParams, useNavigate } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
-import { GlassCard, GlassIcon } from "@/components/ui/GlassCard";
+import { ProjectSidebar } from "@/components/layout/ProjectSidebar";
 import { Button } from "@/components/ui/button";
 import {
   Download,
   FolderOpen,
   Upload,
   Loader2,
-  ArrowLeft,
   Stethoscope,
   FileText,
-  Shield,
   Factory,
   Scale,
   TrendingUp,
   ChevronDown,
-  ChevronUp,
-  Tag,
+  ChevronRight,
+  Flag,
+  AlertTriangle,
+  MessageSquare,
+  CheckCircle,
+  Clock,
+  Shield,
 } from "lucide-react";
-import { useProject, useAssets } from "@/hooks/useProjects";
+import {
+  useProject,
+  useAssets,
+  useClinicalHighlights,
+  useStrategicHighlights,
+  useRisks,
+  useKeyFindings,
+} from "@/hooks/useProjects";
 import { useState } from "react";
-import { AssetSection, AssetItem } from "@/lib/api";
+import {
+  AssetSection,
+  ClinicalHighlight,
+  StrategicHighlight,
+  Risk,
+  KeyFinding,
+} from "@/lib/api";
 
-const categoryIcons: Record<string, React.ReactNode> = {
-  Clinical: <Stethoscope className="w-5 h-5" />,
-  Regulatory: <Shield className="w-5 h-5" />,
-  "Manufacturing & CMC": <Factory className="w-5 h-5" />,
-  "Intellectual Property": <Scale className="w-5 h-5" />,
-  Commercial: <TrendingUp className="w-5 h-5" />,
+// Types for the UI structure
+interface Document {
+  id: string;
+  fileName: string;
+  status: "approved" | "pending_review" | "in_review";
+  approver?: {
+    initials: string;
+    name: string;
+  };
+}
+
+interface KeyParameter {
+  id: string;
+  parameter: string;
+  value: string;
+  sourceReference?: string;
+}
+
+interface KeyFindingItem {
+  id: string;
+  text: string;
+  type: "warning" | "alert";
+}
+
+interface CategoryData {
+  category: string;
+  icon: React.ReactNode;
+  iconBgColor: string;
+  iconColor: string;
+  documentCount: number;
+  gapsCount: number;
+  commentsCount: number;
+  documents: Document[];
+  keyParameters: KeyParameter[];
+  keyFindings: KeyFindingItem[];
+}
+
+const categoryConfig: Record<
+  string,
+  { icon: React.ReactNode; iconBgColor: string; iconColor: string }
+> = {
+  Clinical: {
+    icon: <Stethoscope className="w-5 h-5" />,
+    iconBgColor: "bg-purple-100",
+    iconColor: "text-purple-600",
+  },
+  Regulatory: {
+    icon: <Shield className="w-5 h-5" />,
+    iconBgColor: "bg-blue-100",
+    iconColor: "text-blue-600",
+  },
+  "Manufacturing (CMC)": {
+    icon: <Factory className="w-5 h-5" />,
+    iconBgColor: "bg-amber-100",
+    iconColor: "text-amber-600",
+  },
+  "Manufacturing & CMC": {
+    icon: <Factory className="w-5 h-5" />,
+    iconBgColor: "bg-amber-100",
+    iconColor: "text-amber-600",
+  },
+  "Intellectual Property": {
+    icon: <Scale className="w-5 h-5" />,
+    iconBgColor: "bg-cyan-100",
+    iconColor: "text-cyan-600",
+  },
+  Commercial: {
+    icon: <TrendingUp className="w-5 h-5" />,
+    iconBgColor: "bg-pink-100",
+    iconColor: "text-pink-600",
+  },
+  Strategic: {
+    icon: <TrendingUp className="w-5 h-5" />,
+    iconBgColor: "bg-green-100",
+    iconColor: "text-green-600",
+  },
+  "Risk Analysis": {
+    icon: <AlertTriangle className="w-5 h-5" />,
+    iconBgColor: "bg-red-100",
+    iconColor: "text-red-600",
+  },
 };
 
-const categoryColors: Record<string, string> = {
-  Clinical: "text-blue-500 bg-blue-500/10 border-blue-500/20",
-  Regulatory: "text-purple-500 bg-purple-500/10 border-purple-500/20",
-  "Manufacturing & CMC": "text-orange-500 bg-orange-500/10 border-orange-500/20",
-  "Intellectual Property": "text-cyan-500 bg-cyan-500/10 border-cyan-500/20",
-  Commercial: "text-green-500 bg-green-500/10 border-green-500/20",
-};
+function StatusBadge({ status }: { status: Document["status"] }) {
+  if (status === "approved") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-green-50 text-green-700 border border-green-200">
+        <CheckCircle className="w-3 h-3" />
+        Approved
+      </span>
+    );
+  }
+  if (status === "pending_review") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+        <Clock className="w-3 h-3" />
+        Pending Review
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+      In Review
+    </span>
+  );
+}
 
-function AssetItemCard({ item }: { item: AssetItem }) {
-  const [expanded, setExpanded] = useState(false);
-  const isLongContent = item.content.length > 200;
+function ApproverCell({ approver }: { approver?: Document["approver"] }) {
+  if (!approver) return <span className="text-muted-foreground">—</span>;
 
   return (
-    <div className="p-4 rounded-lg bg-secondary/30 border border-border/50 hover:border-border transition-colors">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-2">
-            <h4 className="font-medium text-sm truncate">{item.title}</h4>
-            {item.importance === "high" && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500 font-medium">
-                Key Finding
-              </span>
-            )}
-          </div>
-
-          <p className={`text-sm text-muted-foreground ${!expanded && isLongContent ? "line-clamp-3" : ""}`}>
-            {item.content}
-          </p>
-
-          {isLongContent && (
-            <button
-              onClick={() => setExpanded(!expanded)}
-              className="text-xs text-primary hover:underline mt-2 flex items-center gap-1"
-            >
-              {expanded ? (
-                <>
-                  <ChevronUp className="w-3 h-3" /> Show less
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="w-3 h-3" /> Show more
-                </>
-              )}
-            </button>
-          )}
-
-          <div className="flex items-center gap-3 mt-3 text-xs text-muted-foreground">
-            {item.source && (
-              <span className="flex items-center gap-1">
-                <FileText className="w-3 h-3" />
-                {item.source}
-              </span>
-            )}
-            {item.page && <span>Page {item.page}</span>}
-            {item.tags && item.tags.length > 0 && (
-              <div className="flex items-center gap-1">
-                <Tag className="w-3 h-3" />
-                {item.tags.map((tag, idx) => (
-                  <span key={idx} className="px-1.5 py-0.5 rounded bg-secondary text-xs">
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+    <div className="flex items-center gap-2">
+      <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-purple-100 text-purple-700 text-xs font-medium">
+        {approver.initials}
+      </span>
+      <span className="text-sm">{approver.name}</span>
     </div>
   );
 }
 
-function AssetSectionCard({ section }: { section: AssetSection & { total_count?: number } }) {
-  const [showAll, setShowAll] = useState(false);
-  const icon = categoryIcons[section.category] || <FileText className="w-5 h-5" />;
-  const colorClass = categoryColors[section.category] || "text-gray-500 bg-gray-500/10 border-gray-500/20";
-  const displayItems = showAll ? section.items : section.items.slice(0, 5);
-  const hasMore = section.items.length > 5;
+function CategorySection({
+  data,
+  isExpanded,
+  onToggle,
+}: {
+  data: CategoryData;
+  isExpanded: boolean;
+  onToggle: () => void;
+}) {
+  const config = categoryConfig[data.category] || {
+    icon: <FileText className="w-5 h-5" />,
+    iconBgColor: "bg-gray-100",
+    iconColor: "text-gray-600",
+  };
 
   return (
-    <GlassCard className="overflow-hidden">
+    <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
       {/* Header */}
-      <div className={`flex items-center gap-3 p-4 border-b border-border/50 ${colorClass.split(" ")[1]}`}>
-        <div className={`p-2 rounded-lg ${colorClass}`}>{icon}</div>
-        <div className="flex-1">
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold">{section.category}</h2>
-            <span className="text-sm text-muted-foreground">
-              ({section.total_count || section.items.length} items)
-            </span>
+      <button
+        onClick={onToggle}
+        className="w-full flex items-center justify-between p-4 hover:bg-gray-50 transition-colors"
+      >
+        <div className="flex items-center gap-3">
+          <div
+            className={`p-2.5 rounded-lg ${config.iconBgColor} ${config.iconColor}`}
+          >
+            {config.icon}
           </div>
-          <p className="text-sm text-muted-foreground">{section.description}</p>
+          <div className="text-left">
+            <h3 className="font-semibold text-gray-900">{data.category}</h3>
+            <p className="text-sm text-gray-500">
+              {data.documentCount} documents
+            </p>
+          </div>
         </div>
-      </div>
 
-      {/* Items */}
-      <div className="p-4 space-y-3">
-        {displayItems.length > 0 ? (
-          <>
-            {displayItems.map((item) => (
-              <AssetItemCard key={item.id} item={item} />
-            ))}
+        <div className="flex items-center gap-3">
+          {data.gapsCount > 0 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700">
+              <Flag className="w-3 h-3" />
+              {data.gapsCount} gaps
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+            <MessageSquare className="w-3 h-3" />
+            {data.commentsCount}
+          </span>
+          {isExpanded ? (
+            <ChevronDown className="w-5 h-5 text-gray-400" />
+          ) : (
+            <ChevronRight className="w-5 h-5 text-gray-400" />
+          )}
+        </div>
+      </button>
 
-            {hasMore && (
-              <Button
-                variant="ghost"
-                className="w-full mt-2"
-                onClick={() => setShowAll(!showAll)}
-              >
-                {showAll ? (
-                  <>
-                    <ChevronUp className="w-4 h-4 mr-2" /> Show fewer items
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="w-4 h-4 mr-2" /> Show {section.items.length - 5} more items
-                  </>
-                )}
-              </Button>
-            )}
-          </>
-        ) : (
-          <div className="text-center py-8 text-muted-foreground">
-            <p className="text-sm">No items in this category yet.</p>
+      {/* Expanded Content */}
+      {isExpanded && (
+        <div className="border-t border-gray-200 p-6 space-y-8">
+          {/* Documents Section */}
+          <div>
+            <h4 className="font-semibold text-gray-900 mb-4">Documents</h4>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-gray-200">
+                    <th className="text-left py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50">
+                      File Name
+                    </th>
+                    <th className="text-left py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50">
+                      Status
+                    </th>
+                    <th className="text-left py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50">
+                      Approver
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.documents.length > 0 ? (
+                    data.documents.map((doc) => (
+                      <tr
+                        key={doc.id}
+                        className="border-b border-gray-100 last:border-0"
+                      >
+                        <td className="py-3 px-4 text-sm text-gray-900">
+                          {doc.fileName}
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusBadge status={doc.status} />
+                        </td>
+                        <td className="py-3 px-4">
+                          <ApproverCell approver={doc.approver} />
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td
+                        colSpan={3}
+                        className="py-6 text-center text-sm text-gray-500"
+                      >
+                        No documents in this category
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
-        )}
-      </div>
-    </GlassCard>
+
+          {/* Key Parameters Section */}
+          <div>
+            <h4 className="font-semibold text-gray-900 mb-4">Key Parameters</h4>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-gray-200">
+                    <th className="text-left py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50">
+                      Parameter
+                    </th>
+                    <th className="text-left py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50">
+                      Value
+                    </th>
+                    <th className="text-left py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50">
+                      Source Reference
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.keyParameters.length > 0 ? (
+                    data.keyParameters.map((param) => (
+                      <tr
+                        key={param.id}
+                        className="border-b border-gray-100 last:border-0"
+                      >
+                        <td className="py-3 px-4 text-sm text-gray-900">
+                          {param.parameter}
+                        </td>
+                        <td className="py-3 px-4 text-sm text-gray-700">
+                          {param.value}
+                        </td>
+                        <td className="py-3 px-4">
+                          {param.sourceReference ? (
+                            <a
+                              href="#"
+                              className="text-sm text-blue-600 hover:underline"
+                            >
+                              {param.sourceReference}
+                            </a>
+                          ) : (
+                            <span className="text-sm text-gray-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td
+                        colSpan={3}
+                        className="py-6 text-center text-sm text-gray-500"
+                      >
+                        No key parameters extracted yet
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Key Findings Section */}
+          <div>
+            <h4 className="font-semibold text-gray-900 mb-4">Key Findings</h4>
+            {data.keyFindings.length > 0 ? (
+              <div className="space-y-3">
+                {data.keyFindings.map((finding) => (
+                  <div
+                    key={finding.id}
+                    className={`flex items-center gap-3 p-4 rounded-lg ${
+                      finding.type === "alert"
+                        ? "bg-red-50 border border-red-100"
+                        : "bg-amber-50 border border-amber-100"
+                    }`}
+                  >
+                    {finding.type === "alert" ? (
+                      <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0" />
+                    ) : (
+                      <Flag className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                    )}
+                    <span
+                      className={`text-sm ${
+                        finding.type === "alert"
+                          ? "text-red-700"
+                          : "text-amber-700"
+                      }`}
+                    >
+                      {finding.text}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-gray-500 py-4">
+                No key findings identified
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
+}
+
+// Transform clinical highlights to key parameters and findings
+function transformClinicalHighlights(highlights: ClinicalHighlight[]): {
+  keyParameters: KeyParameter[];
+  keyFindings: KeyFindingItem[];
+} {
+  const keyParameters: KeyParameter[] = [];
+  const keyFindings: KeyFindingItem[] = [];
+
+  highlights.forEach((h, idx) => {
+    // Extract key parameters from structured clinical data
+    if (h.endpoint || h.result) {
+      keyParameters.push({
+        id: `clinical-param-${h.id}-endpoint`,
+        parameter: h.title || "Primary Endpoint",
+        value: h.result || h.endpoint || h.content.substring(0, 100),
+        sourceReference: h.source,
+      });
+    }
+
+    if (h.patient_population) {
+      keyParameters.push({
+        id: `clinical-param-${h.id}-population`,
+        parameter: "Patient Population",
+        value: h.patient_population,
+        sourceReference: h.source,
+      });
+    }
+
+    if (h.statistical_significance) {
+      keyParameters.push({
+        id: `clinical-param-${h.id}-stats`,
+        parameter: "Statistical Significance",
+        value: h.statistical_significance,
+        sourceReference: h.source,
+      });
+    }
+
+    // If no structured data, add as a key finding
+    if (!h.endpoint && !h.result && !h.patient_population) {
+      keyFindings.push({
+        id: `clinical-finding-${h.id}`,
+        text: h.content,
+        type: idx % 2 === 0 ? "warning" : "alert",
+      });
+    }
+  });
+
+  return { keyParameters, keyFindings };
+}
+
+// Transform strategic highlights to key parameters and findings
+function transformStrategicHighlights(highlights: StrategicHighlight[]): {
+  keyParameters: KeyParameter[];
+  keyFindings: KeyFindingItem[];
+} {
+  const keyParameters: KeyParameter[] = [];
+  const keyFindings: KeyFindingItem[] = [];
+
+  highlights.forEach((h) => {
+    if (h.actionable_insight) {
+      keyParameters.push({
+        id: `strategic-param-${h.id}`,
+        parameter: h.category || "Strategic Insight",
+        value: h.actionable_insight,
+        sourceReference: h.source,
+      });
+    }
+
+    // Add main content as finding if high importance
+    if (h.importance === "High" || h.importance === "high") {
+      keyFindings.push({
+        id: `strategic-finding-${h.id}`,
+        text: h.content,
+        type: "warning",
+      });
+    }
+  });
+
+  return { keyParameters, keyFindings };
+}
+
+// Transform risks to key findings
+function transformRisks(risks: Risk[]): KeyFindingItem[] {
+  return risks.map((r) => ({
+    id: `risk-${r.id}`,
+    text: r.content,
+    type: r.severity === "High" || r.severity === "high" ? "alert" : "warning",
+  }));
+}
+
+// Transform general key findings
+function transformKeyFindings(findings: KeyFinding[]): KeyFindingItem[] {
+  return findings.map((f, idx) => ({
+    id: `finding-${f.id}`,
+    text: f.content,
+    type: idx % 2 === 0 ? "warning" : ("alert" as const),
+  }));
+}
+
+// Transform asset section items to key parameters and findings
+function transformAssetItems(items: AssetSection["items"]): {
+  keyParameters: KeyParameter[];
+  keyFindings: KeyFindingItem[];
+} {
+  const keyParameters: KeyParameter[] = [];
+  const keyFindings: KeyFindingItem[] = [];
+
+  items.forEach((item) => {
+    if (item.importance === "high") {
+      keyFindings.push({
+        id: `asset-finding-${item.id}`,
+        text: item.title || item.content,
+        type: "warning",
+      });
+    } else {
+      keyParameters.push({
+        id: `asset-param-${item.id}`,
+        parameter: item.title,
+        value:
+          item.content.substring(0, 150) +
+          (item.content.length > 150 ? "..." : ""),
+        sourceReference: item.source
+          ? `${item.source}${item.page ? `, p.${item.page}` : ""}`
+          : undefined,
+      });
+    }
+  });
+
+  return { keyParameters, keyFindings };
+}
+
+// Build category data from all sources
+function buildCategoryData(
+  assets: AssetSection[],
+  clinicalHighlights: ClinicalHighlight[],
+  strategicHighlights: StrategicHighlight[],
+  risks: Risk[],
+  keyFindings: KeyFinding[],
+  projectFiles: { filename: string; status: string }[] = []
+): CategoryData[] {
+  // Category name mapping from backend to UI
+  const categoryMapping: Record<string, string> = {
+    Clinical: "Clinical",
+    clinical: "Clinical",
+    Regulatory: "Regulatory",
+    regulatory: "Regulatory",
+    "Manufacturing & CMC": "Manufacturing (CMC)",
+    "Manufacturing (CMC)": "Manufacturing (CMC)",
+    manufacturing: "Manufacturing (CMC)",
+    "Intellectual Property": "Intellectual Property",
+    ip: "Intellectual Property",
+    Commercial: "Commercial",
+    commercial: "Commercial",
+    Strategic: "Strategic",
+    strategic: "Strategic",
+    "Risk Analysis": "Risk Analysis",
+    risk: "Risk Analysis",
+  };
+
+  // Categories to display (in order)
+  const categoriesToShow = [
+    "Clinical",
+    "Regulatory",
+    "Manufacturing (CMC)",
+    "Intellectual Property",
+    "Commercial",
+  ];
+
+  // Create a map of asset sections by normalized category name
+  const assetMap = new Map<string, AssetSection>();
+  assets.forEach((section) => {
+    const normalizedCategory =
+      categoryMapping[section.category] || section.category;
+    assetMap.set(normalizedCategory, section);
+  });
+
+  // Transform clinical highlights
+  const clinicalTransformed = transformClinicalHighlights(clinicalHighlights);
+
+  // Transform strategic highlights
+  const strategicTransformed = transformStrategicHighlights(strategicHighlights);
+
+  // Transform risks (these could go into Clinical or a separate Risk section)
+  const riskFindings = transformRisks(risks);
+
+  // Transform general key findings
+  const generalFindings = transformKeyFindings(keyFindings);
+
+  // Build the category data
+  return categoriesToShow.map((category, catIndex) => {
+    const section = assetMap.get(category);
+    const assetTransformed = section
+      ? transformAssetItems(section.items)
+      : { keyParameters: [], keyFindings: [] };
+
+    // Merge data based on category
+    let keyParams: KeyParameter[] = [];
+    let keyFindingsItems: KeyFindingItem[] = [];
+
+    if (category === "Clinical") {
+      // Clinical section gets clinical highlights + clinical assets + some risks
+      keyParams = [
+        ...clinicalTransformed.keyParameters,
+        ...assetTransformed.keyParameters,
+      ];
+      keyFindingsItems = [
+        ...clinicalTransformed.keyFindings,
+        ...assetTransformed.keyFindings,
+        // Add clinical-related risks
+        ...riskFindings.filter(
+          (r) =>
+            r.text.toLowerCase().includes("safety") ||
+            r.text.toLowerCase().includes("adverse") ||
+            r.text.toLowerCase().includes("clinical")
+        ),
+      ];
+    } else if (category === "Commercial") {
+      // Commercial gets strategic highlights + commercial assets
+      keyParams = [
+        ...strategicTransformed.keyParameters,
+        ...assetTransformed.keyParameters,
+      ];
+      keyFindingsItems = [
+        ...strategicTransformed.keyFindings,
+        ...assetTransformed.keyFindings,
+      ];
+    } else {
+      // Other categories get their asset data + any relevant general findings
+      keyParams = assetTransformed.keyParameters;
+      keyFindingsItems = assetTransformed.keyFindings;
+
+      // Add relevant general findings based on category keywords
+      const categoryKeywords: Record<string, string[]> = {
+        Regulatory: ["fda", "ema", "approval", "regulatory", "submission"],
+        "Manufacturing (CMC)": [
+          "manufacturing",
+          "production",
+          "formulation",
+          "cmc",
+          "scale",
+        ],
+        "Intellectual Property": ["patent", "ip", "exclusivity", "license"],
+      };
+
+      const keywords = categoryKeywords[category] || [];
+      if (keywords.length > 0) {
+        const relevantFindings = generalFindings.filter((f) =>
+          keywords.some((kw) => f.text.toLowerCase().includes(kw))
+        );
+        keyFindingsItems = [...keyFindingsItems, ...relevantFindings];
+
+        // Also add relevant risks
+        const relevantRisks = riskFindings.filter((r) =>
+          keywords.some((kw) => r.text.toLowerCase().includes(kw))
+        );
+        keyFindingsItems = [...keyFindingsItems, ...relevantRisks];
+      }
+    }
+
+    // Deduplicate key findings by text
+    const seenTexts = new Set<string>();
+    keyFindingsItems = keyFindingsItems.filter((f) => {
+      const key = f.text.substring(0, 100);
+      if (seenTexts.has(key)) return false;
+      seenTexts.add(key);
+      return true;
+    });
+
+    // Create documents from project files (simplified - in real app would filter by category)
+    const documents: Document[] = projectFiles
+      .slice(catIndex * 2, catIndex * 2 + 3)
+      .map((file, idx) => ({
+        id: `doc-${catIndex}-${idx}`,
+        fileName: file.filename,
+        status:
+          file.status === "completed"
+            ? ("approved" as const)
+            : ("pending_review" as const),
+        approver:
+          file.status === "completed"
+            ? {
+                initials: "SC",
+                name: "System Completed",
+              }
+            : undefined,
+      }));
+
+    // Calculate gaps (key findings that are warnings/alerts)
+    const gapsCount = keyFindingsItems.filter(
+      (f) => f.type === "warning"
+    ).length;
+
+    return {
+      category,
+      icon: categoryConfig[category]?.icon,
+      iconBgColor: categoryConfig[category]?.iconBgColor || "bg-gray-100",
+      iconColor: categoryConfig[category]?.iconColor || "text-gray-600",
+      documentCount: documents.length || keyParams.length || 1,
+      gapsCount,
+      commentsCount: Math.min(keyFindingsItems.length, 5),
+      documents,
+      keyParameters: keyParams.slice(0, 10), // Limit to 10 parameters
+      keyFindings: keyFindingsItems.slice(0, 5), // Limit to 5 findings
+    };
+  });
 }
 
 export default function AssetHub() {
@@ -165,10 +682,41 @@ export default function AssetHub() {
   const navigate = useNavigate();
   const numericProjectId = projectId ? parseInt(projectId, 10) : 0;
 
+  // Fetch all data sources
   const { project, isLoading: projectLoading } = useProject(numericProjectId);
   const { assets, isLoading: assetsLoading } = useAssets(numericProjectId);
+  const { clinicalHighlights, isLoading: clinicalLoading } =
+    useClinicalHighlights(numericProjectId);
+  const { strategicHighlights, isLoading: strategicLoading } =
+    useStrategicHighlights(numericProjectId);
+  const { risks, isLoading: risksLoading } = useRisks(numericProjectId);
+  const { keyFindings, isLoading: findingsLoading } =
+    useKeyFindings(numericProjectId);
 
-  const isLoading = projectLoading || assetsLoading;
+  // Track which sections are expanded (first one expanded by default)
+  const [expandedSections, setExpandedSections] = useState<Set<string>>(
+    new Set(["Clinical"])
+  );
+
+  const isLoading =
+    projectLoading ||
+    assetsLoading ||
+    clinicalLoading ||
+    strategicLoading ||
+    risksLoading ||
+    findingsLoading;
+
+  const toggleSection = (category: string) => {
+    setExpandedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(category)) {
+        next.delete(category);
+      } else {
+        next.add(category);
+      }
+      return next;
+    });
+  };
 
   if (isLoading) {
     return (
@@ -193,93 +741,85 @@ export default function AssetHub() {
     );
   }
 
-  const totalAssets = assets.reduce((sum, section) => sum + section.items.length, 0);
+  // Build category data from all sources
+  const categoryData = buildCategoryData(
+    assets,
+    clinicalHighlights,
+    strategicHighlights,
+    risks,
+    keyFindings,
+    project.files?.map((f) => ({ filename: f.filename, status: f.status })) ||
+      []
+  );
+
+  const totalAssets =
+    assets.reduce((sum, section) => sum + section.items.length, 0) +
+    clinicalHighlights.length +
+    strategicHighlights.length +
+    risks.length;
+
+  const hasNoData =
+    totalAssets === 0 && (!project.files || project.files.length === 0);
 
   return (
     <AppLayout projectName={project.name}>
-      <div className="max-w-6xl space-y-8">
-        {/* Back Button */}
-        <Button
-          variant="ghost"
-          className="-ml-2"
-          onClick={() => navigate(`/projects/${numericProjectId}`)}
-        >
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to Project
-        </Button>
+      <div className="flex gap-8">
+        {/* Left Navigation */}
+        <ProjectSidebar />
 
-        {/* Header */}
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 animate-slide-up">
-          <div className="flex items-center gap-4">
-            <GlassIcon
-              icon={<FolderOpen className="w-6 h-6" />}
-              variant="primary"
-              className="w-14 h-14"
-            />
+        {/* Main Content */}
+        <div className="flex-1 max-w-5xl space-y-6">
+          {/* Header */}
+          <div className="flex items-start justify-between">
             <div>
-              <h1 className="text-2xl font-bold">Asset Hub</h1>
-              <p className="text-muted-foreground">
-                {totalAssets} items across {assets.length} categories from {project.files?.length ?? 0} documents
+              <h1 className="text-2xl font-bold text-gray-900">Asset Hub</h1>
+              <p className="text-gray-500 mt-1">
+                Comprehensive data repository and team collaboration
               </p>
             </div>
+            <Button
+              className="bg-blue-600 hover:bg-blue-700 text-white gap-2"
+              disabled={hasNoData}
+            >
+              <Download className="w-4 h-4" />
+              Download All Data
+            </Button>
           </div>
-          <Button
-            className="glass-panel h-12 px-6 text-base font-semibold gap-2 hover:shadow-glow"
-            disabled={totalAssets === 0}
-          >
-            <Download className="w-5 h-5" />
-            Export Report
-          </Button>
-        </div>
 
-        {/* Category Summary */}
-        {assets.length > 0 && (
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 animate-slide-up">
-            {assets.map((section) => {
-              const colorClass = categoryColors[section.category] || "text-gray-500 bg-gray-500/10";
-              const icon = categoryIcons[section.category] || <FileText className="w-4 h-4" />;
-              return (
-                <div
-                  key={section.category}
-                  className={`p-3 rounded-lg border ${colorClass} flex items-center gap-2`}
+          {/* Empty State */}
+          {hasNoData ? (
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm">
+              <div className="flex flex-col items-center justify-center py-16 text-center">
+                <FolderOpen className="w-16 h-16 text-gray-300 mb-6" />
+                <h2 className="text-xl font-semibold text-gray-900 mb-2">
+                  No assets yet
+                </h2>
+                <p className="text-gray-500 mb-6 max-w-md">
+                  Upload documents to start building your asset hub. Documents
+                  will be analyzed and organized by category automatically.
+                </p>
+                <Button
+                  className="gap-2 bg-blue-600 hover:bg-blue-700 text-white"
+                  onClick={() => navigate(`/projects/${numericProjectId}`)}
                 >
-                  {icon}
-                  <div>
-                    <p className="text-xs font-medium">{section.category}</p>
-                    <p className="text-lg font-bold">{section.items.length}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Empty State */}
-        {assets.length === 0 ? (
-          <GlassCard className="animate-slide-up">
-            <div className="flex flex-col items-center justify-center py-16 text-center">
-              <FolderOpen className="w-16 h-16 text-muted-foreground/30 mb-6" />
-              <h2 className="text-xl font-semibold mb-2">No assets yet</h2>
-              <p className="text-muted-foreground mb-6 max-w-md">
-                Upload documents to start building your asset hub. Documents will be analyzed
-                and organized by category automatically.
-              </p>
-              <Button className="gap-2" onClick={() => navigate(`/projects/${numericProjectId}`)}>
-                <Upload className="w-4 h-4" />
-                Upload Documents
-              </Button>
+                  <Upload className="w-4 h-4" />
+                  Upload Documents
+                </Button>
+              </div>
             </div>
-          </GlassCard>
-        ) : (
-          <div className="space-y-6 animate-slide-up">
-            {assets.map((section) => (
-              <AssetSectionCard
-                key={section.category}
-                section={section as AssetSection & { total_count?: number }}
-              />
-            ))}
-          </div>
-        )}
+          ) : (
+            <div className="space-y-4">
+              {categoryData.map((data) => (
+                <CategorySection
+                  key={data.category}
+                  data={data}
+                  isExpanded={expandedSections.has(data.category)}
+                  onToggle={() => toggleSection(data.category)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </AppLayout>
   );

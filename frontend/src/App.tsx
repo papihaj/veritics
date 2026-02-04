@@ -11,6 +11,7 @@ import Signup from "./pages/Signup";
 import MoleculeOverview from "./pages/MoleculeOverview";
 import AssetHub from "./pages/AssetHub";
 import DiligenceOverview from "./pages/DiligenceOverview";
+import DecisionSupport from "./pages/DecisionSupport";
 import MyFiles from "./pages/MyFiles";
 import Projects from "./pages/Projects";
 import ProjectDetail from "./pages/ProjectDetail";
@@ -37,7 +38,8 @@ const App = () => (
             <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
             <Route path="/projects/:projectId/molecule" element={<ProtectedRoute><MoleculeOverview /></ProtectedRoute>} />
             <Route path="/projects/:projectId/assets" element={<ProtectedRoute><AssetHub /></ProtectedRoute>} />
-            <Route path="/project/diligence" element={<ProtectedRoute><DiligenceOverview /></ProtectedRoute>} />
+            <Route path="/projects/:projectId/diligence" element={<ProtectedRoute><DiligenceOverview /></ProtectedRoute>} />
+            <Route path="/projects/:projectId/decision-support" element={<ProtectedRoute><DecisionSupport /></ProtectedRoute>} />
 
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />

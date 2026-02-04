@@ -1,5 +1,6 @@
 import { useParams, useNavigate } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { ProjectSidebar } from "@/components/layout/ProjectSidebar";
 import { GlassCard, GlassIcon } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,7 +9,6 @@ import {
   Loader2,
   Stethoscope,
   Lightbulb,
-  ArrowLeft,
   AlertTriangle,
   FileText,
   Target,
@@ -410,104 +410,101 @@ export default function MoleculeOverview() {
 
   return (
     <AppLayout projectName={project.name}>
-      <div className="max-w-7xl space-y-8">
-        {/* Back Button */}
-        <Button
-          variant="ghost"
-          className="-ml-2"
-          onClick={() => navigate(`/projects/${numericProjectId}`)}
-        >
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to Project
-        </Button>
+      <div className="flex gap-8">
+        {/* Left Navigation */}
+        <ProjectSidebar />
 
-        <div className="flex items-center gap-3 mb-4">
-          <GlassIcon
-            icon={<FileText className="w-6 h-6" />}
-            variant="primary"
-            className="w-12 h-12"
-          />
-          <div>
-            <h1 className="text-2xl font-bold">Molecule Overview</h1>
-            <p className="text-muted-foreground">
-              AI-extracted insights from {project.files?.length ?? 0} documents
-            </p>
-          </div>
-        </div>
-
-        {/* Empty State */}
-        {!hasAnyData ? (
-          <GlassCard className="animate-slide-up" hover={false}>
-            <div className="flex flex-col items-center justify-center py-16 text-center">
-              <GlassIcon
-                icon={<Beaker className="w-8 h-8" />}
-                variant="primary"
-                className="w-20 h-20 mb-6"
-              />
-              <h2 className="text-xl font-semibold mb-2">No data extracted yet</h2>
-              <p className="text-muted-foreground mb-6 max-w-md">
-                Upload clinical documents and wait for processing to complete.
-                The AI will extract molecule information, clinical data,
-                strategic highlights, and risks.
+        {/* Main Content */}
+        <div className="flex-1 max-w-5xl space-y-6">
+          {/* Header */}
+          <div className="flex items-center gap-3 mb-4">
+            <GlassIcon
+              icon={<FileText className="w-6 h-6" />}
+              variant="primary"
+              className="w-12 h-12"
+            />
+            <div>
+              <h1 className="text-2xl font-bold">Molecule Overview</h1>
+              <p className="text-muted-foreground">
+                AI-extracted insights from {project.files?.length ?? 0} documents
               </p>
-              <Button
-                className="gap-2"
-                onClick={() => navigate(`/projects/${numericProjectId}`)}
-              >
-                <Upload className="w-4 h-4" />
-                Upload Documents
-              </Button>
             </div>
-          </GlassCard>
-        ) : (
-          <div className="space-y-8">
-            {/* Molecule Information */}
-            <GlassCard>
-              <div className="flex items-center gap-2 mb-6">
-                <Beaker className="w-5 h-5 text-purple-500" />
-                <h2 className="text-xl font-semibold">Molecule Information</h2>
-              </div>
-              <MoleculeInfoSection projectId={numericProjectId} />
-            </GlassCard>
-
-            {/* Clinical & Strategic Grid */}
-            <div className="grid gap-8 lg:grid-cols-2">
-              <GlassCard>
-                <div className="flex items-center gap-2 mb-6">
-                  <Stethoscope className="w-5 h-5 text-blue-500" />
-                  <h2 className="text-xl font-semibold">Clinical Highlights</h2>
-                  <span className="text-sm text-muted-foreground">
-                    ({clinicalHighlights.length})
-                  </span>
-                </div>
-                <ClinicalHighlightsSection projectId={numericProjectId} />
-              </GlassCard>
-
-              <GlassCard>
-                <div className="flex items-center gap-2 mb-6">
-                  <Lightbulb className="w-5 h-5 text-amber-500" />
-                  <h2 className="text-xl font-semibold">Strategic Highlights</h2>
-                  <span className="text-sm text-muted-foreground">
-                    ({strategicHighlights.length})
-                  </span>
-                </div>
-                <StrategicHighlightsSection projectId={numericProjectId} />
-              </GlassCard>
-            </div>
-
-            {/* Risks Section */}
-            <GlassCard>
-              <div className="flex items-center gap-2 mb-6">
-                <AlertTriangle className="w-5 h-5 text-red-500" />
-                <h2 className="text-xl font-semibold">Risk Analysis</h2>
-                <span className="text-sm text-muted-foreground">
-                  ({risks.length})
-                </span>
-              </div>
-              <RisksSection projectId={numericProjectId} />
-            </GlassCard>
           </div>
-        )}
+
+          {/* Empty State */}
+          {!hasAnyData ? (
+            <GlassCard className="animate-slide-up" hover={false}>
+              <div className="flex flex-col items-center justify-center py-16 text-center">
+                <GlassIcon
+                  icon={<Beaker className="w-8 h-8" />}
+                  variant="primary"
+                  className="w-20 h-20 mb-6"
+                />
+                <h2 className="text-xl font-semibold mb-2">No data extracted yet</h2>
+                <p className="text-muted-foreground mb-6 max-w-md">
+                  Upload clinical documents and wait for processing to complete.
+                  The AI will extract molecule information, clinical data,
+                  strategic highlights, and risks.
+                </p>
+                <Button
+                  className="gap-2"
+                  onClick={() => navigate(`/projects/${numericProjectId}`)}
+                >
+                  <Upload className="w-4 h-4" />
+                  Upload Documents
+                </Button>
+              </div>
+            </GlassCard>
+          ) : (
+            <div className="space-y-8">
+              {/* Molecule Information */}
+              <GlassCard>
+                <div className="flex items-center gap-2 mb-6">
+                  <Beaker className="w-5 h-5 text-purple-500" />
+                  <h2 className="text-xl font-semibold">Molecule Information</h2>
+                </div>
+                <MoleculeInfoSection projectId={numericProjectId} />
+              </GlassCard>
+
+              {/* Clinical & Strategic Grid */}
+              <div className="grid gap-8 lg:grid-cols-2">
+                <GlassCard>
+                  <div className="flex items-center gap-2 mb-6">
+                    <Stethoscope className="w-5 h-5 text-blue-500" />
+                    <h2 className="text-xl font-semibold">Clinical Highlights</h2>
+                    <span className="text-sm text-muted-foreground">
+                      ({clinicalHighlights.length})
+                    </span>
+                  </div>
+                  <ClinicalHighlightsSection projectId={numericProjectId} />
+                </GlassCard>
+
+                <GlassCard>
+                  <div className="flex items-center gap-2 mb-6">
+                    <Lightbulb className="w-5 h-5 text-amber-500" />
+                    <h2 className="text-xl font-semibold">Strategic Highlights</h2>
+                    <span className="text-sm text-muted-foreground">
+                      ({strategicHighlights.length})
+                    </span>
+                  </div>
+                  <StrategicHighlightsSection projectId={numericProjectId} />
+                </GlassCard>
+              </div>
+
+              {/* Risks Section */}
+              <GlassCard>
+                <div className="flex items-center gap-2 mb-6">
+                  <AlertTriangle className="w-5 h-5 text-red-500" />
+                  <h2 className="text-xl font-semibold">Risk Analysis</h2>
+                  <span className="text-sm text-muted-foreground">
+                    ({risks.length})
+                  </span>
+                </div>
+                <RisksSection projectId={numericProjectId} />
+              </GlassCard>
+            </div>
+          )}
+        </div>
       </div>
     </AppLayout>
   );
