@@ -173,14 +173,44 @@ Please extract and provide the following information in JSON format:
     "phase": "Clinical development phase if mentioned (Phase 1, 2, 3, etc.)",
     "chemical_class": "Drug class or chemical type",
     "route_of_administration": "How the drug is administered",
-    "key_findings": ["List of important findings about the molecule - each as a complete, readable sentence"]
+    "key_findings": ["List of important findings about the molecule - each as a complete, readable sentence"],
+    "source_chunk_ids": ["Chunk IDs used for this extraction"],
+    "evidence_quotes": ["Exact quotes copied from the document excerpts (5-25 words each)"]
 }}
 
 IMPORTANT INSTRUCTIONS:
 - Transform raw table data into readable text. Do NOT copy table formatting like "| column | value |"
 - If data shows "[not finalized]" or placeholder text, omit that field or describe what IS known
 - Write clear descriptions that explain complex concepts simply
-- Only include fields where information is clearly stated in the documents. Use null for missing information."""
+- Only include fields where information is clearly stated in the documents. Use null for missing information.
+- Do NOT add any information not explicitly stated in the document excerpts.
+- Provide at least 1 evidence quote for any non-null field. If evidence is missing, set the field to null.
+- Use only the ChunkID values shown in the excerpts for source_chunk_ids."""
+
+
+KEY_FINDINGS_SUMMARY_PROMPT = """You are a pharmaceutical diligence analyst. Summarize each finding into a concise, readable insight.
+
+INPUT FINDINGS (JSON list):
+{items_json}
+
+Return JSON in this exact format:
+{{
+    "items": [
+        {{
+            "id": 123,
+            "summary": "1-2 sentence summary in plain English that captures the key insight. Preserve numbers, dates, and outcomes.",
+            "confidence": "high/medium/low"
+        }}
+    ]
+}}
+
+IMPORTANT INSTRUCTIONS:
+- Do NOT repeat the full text. Summarize only the key point.
+- Keep each summary to 1-2 sentences, max 60 words.
+- Preserve critical numbers, dates, and statistical results.
+- If the input is a table, convert it to a readable sentence.
+- Do not add facts that are not present in the input.
+- If the finding is unclear, say so briefly and set confidence to low."""
 
 
 CLINICAL_EXTRACTION_PROMPT = """You are a clinical trials expert. Based on the following document excerpts, extract clinical trial information and highlights.
@@ -198,7 +228,9 @@ Please extract clinical highlights in JSON format:
             "endpoint_type": "Primary or Secondary",
             "result": "The outcome or result in plain language",
             "statistical_significance": "p-value or significance if mentioned",
-            "patient_population": "Description of patient population"
+            "patient_population": "Description of patient population",
+            "source_chunk_ids": ["Chunk IDs used for this highlight"],
+            "evidence_quotes": ["Exact quotes copied from the document excerpts (5-25 words each)"]
         }}
     ]
 }}
@@ -215,7 +247,10 @@ IMPORTANT INSTRUCTIONS:
 - If data shows "[not finalized]" or placeholder text, describe what IS known and note that details are pending
 - Write in complete sentences that a non-expert could understand
 - Include specific numbers and percentages where available
-- Extract only factual information from the documents"""
+- Extract only factual information from the documents
+- Do NOT add any information not explicitly stated in the document excerpts
+- If you cannot find evidence quotes for a highlight, omit it
+- Use only the ChunkID values shown in the excerpts for source_chunk_ids"""
 
 
 STRATEGIC_EXTRACTION_PROMPT = """You are a biotech strategy consultant. Based on the following document excerpts, identify strategic insights and business considerations.
@@ -230,7 +265,9 @@ Please extract strategic highlights in JSON format:
             "category": "One of: Market Opportunity, Competitive Landscape, Regulatory Strategy, Partnership Potential, Intellectual Property, Commercial Strategy",
             "content": "Clear, readable summary of the strategic insight (2-4 sentences). Write in plain business language.",
             "importance": "High, Medium, or Low based on business impact",
-            "actionable_insight": "What action or decision this informs - be specific"
+            "actionable_insight": "What action or decision this informs - be specific",
+            "source_chunk_ids": ["Chunk IDs used for this highlight"],
+            "evidence_quotes": ["Exact quotes copied from the document excerpts (5-25 words each)"]
         }}
     ]
 }}
@@ -248,7 +285,10 @@ IMPORTANT INSTRUCTIONS:
 - If data shows "[not finalized]" or placeholder text, focus on what IS known and actionable.
 - Write insights that an executive could quickly understand and act upon.
 - Include specific numbers, dates, and percentages where available.
-- Extract only factual strategic information from the documents."""
+- Extract only factual strategic information from the documents.
+- Do NOT add any information not explicitly stated in the document excerpts.
+- If you cannot find evidence quotes for a highlight, omit it.
+- Use only the ChunkID values shown in the excerpts for source_chunk_ids."""
 
 
 RISK_EXTRACTION_PROMPT = """You are a pharmaceutical risk analyst. Based on the following document excerpts, identify potential risks and concerns.
@@ -264,7 +304,9 @@ Please extract risks in JSON format:
             "severity": "High, Medium, or Low",
             "description": "Clear, readable description of the risk (2-3 sentences). Explain the risk in plain language.",
             "evidence": "What specific data or information in the document supports this risk assessment",
-            "mitigation": "Any mentioned mitigation strategies or recommendations"
+            "mitigation": "Any mentioned mitigation strategies or recommendations",
+            "source_chunk_ids": ["Chunk IDs used for this risk"],
+            "evidence_quotes": ["Exact quotes copied from the document excerpts (5-25 words each)"]
         }}
     ]
 }}
@@ -281,7 +323,10 @@ IMPORTANT INSTRUCTIONS:
 - Transform raw table data into readable risk descriptions. Do NOT copy table formatting.
 - If data shows "[not finalized]" or incomplete, that itself may be a risk (e.g., "key decisions pending").
 - Clearly explain WHY something is a risk and what the potential impact could be.
-- Be thorough but only cite risks supported by the document content."""
+- Be thorough but only cite risks supported by the document content.
+- Do NOT add any information not explicitly stated in the document excerpts.
+- If you cannot find evidence quotes for a risk, omit it.
+- Use only the ChunkID values shown in the excerpts for source_chunk_ids."""
 
 
 # =============================================================================
@@ -300,7 +345,9 @@ Please extract regulatory insights in JSON format:
             "title": "Brief descriptive title for this regulatory item",
             "content": "Clear, readable summary of the regulatory information (2-4 sentences)",
             "importance": "high, medium, or low based on regulatory impact",
-            "tags": ["relevant", "tags"]
+            "tags": ["relevant", "tags"],
+            "source_chunk_ids": ["Chunk IDs used for this item"],
+            "evidence_quotes": ["Exact quotes copied from the document excerpts (5-25 words each)"]
         }}
     ]
 }}
@@ -314,7 +361,10 @@ Focus on extracting and summarizing:
 - CMC regulatory considerations
 - International regulatory plans
 
-IMPORTANT: Transform raw data into readable summaries. Do not include raw table formatting or placeholder text like "[not finalized]". If information is incomplete or pending, describe what is known and what is pending."""
+IMPORTANT: Transform raw data into readable summaries. Do not include raw table formatting or placeholder text like "[not finalized]". If information is incomplete or pending, describe what is known and what is pending.
+- Do NOT add any information not explicitly stated in the document excerpts.
+- If you cannot find evidence quotes for an item, omit it.
+- Use only the ChunkID values shown in the excerpts for source_chunk_ids."""
 
 
 MANUFACTURING_EXTRACTION_PROMPT = """You are a pharmaceutical manufacturing and CMC expert. Based on the following document excerpts, extract manufacturing and chemistry information.
@@ -329,7 +379,9 @@ Please extract manufacturing insights in JSON format:
             "title": "Brief descriptive title for this manufacturing item",
             "content": "Clear, readable summary of the manufacturing information (2-4 sentences)",
             "importance": "high, medium, or low based on manufacturing impact",
-            "tags": ["relevant", "tags"]
+            "tags": ["relevant", "tags"],
+            "source_chunk_ids": ["Chunk IDs used for this item"],
+            "evidence_quotes": ["Exact quotes copied from the document excerpts (5-25 words each)"]
         }}
     ]
 }}
@@ -344,7 +396,10 @@ Focus on extracting and summarizing:
 - Supply chain and sourcing strategy
 - Manufacturing site information
 
-IMPORTANT: Transform raw data into readable summaries. Do not include raw table formatting. Describe processes and specifications in plain language."""
+IMPORTANT: Transform raw data into readable summaries. Do not include raw table formatting. Describe processes and specifications in plain language.
+- Do NOT add any information not explicitly stated in the document excerpts.
+- If you cannot find evidence quotes for an item, omit it.
+- Use only the ChunkID values shown in the excerpts for source_chunk_ids."""
 
 
 IP_EXTRACTION_PROMPT = """You are a pharmaceutical intellectual property expert. Based on the following document excerpts, extract IP and patent information.
@@ -359,7 +414,9 @@ Please extract IP insights in JSON format:
             "title": "Brief descriptive title for this IP item",
             "content": "Clear, readable summary of the IP information (2-4 sentences)",
             "importance": "high, medium, or low based on IP significance",
-            "tags": ["relevant", "tags"]
+            "tags": ["relevant", "tags"],
+            "source_chunk_ids": ["Chunk IDs used for this item"],
+            "evidence_quotes": ["Exact quotes copied from the document excerpts (5-25 words each)"]
         }}
     ]
 }}
@@ -373,7 +430,10 @@ Focus on extracting and summarizing:
 - Licensing agreements and terms
 - Trade secret protections
 
-IMPORTANT: Transform raw data into readable summaries. Clearly state patent numbers, dates, and coverage in plain language."""
+IMPORTANT: Transform raw data into readable summaries. Clearly state patent numbers, dates, and coverage in plain language.
+- Do NOT add any information not explicitly stated in the document excerpts.
+- If you cannot find evidence quotes for an item, omit it.
+- Use only the ChunkID values shown in the excerpts for source_chunk_ids."""
 
 
 COMMERCIAL_EXTRACTION_PROMPT = """You are a pharmaceutical commercial strategy expert. Based on the following document excerpts, extract commercial and market information.
@@ -388,7 +448,9 @@ Please extract commercial insights in JSON format:
             "title": "Brief descriptive title for this commercial item",
             "content": "Clear, readable summary of the commercial information (2-4 sentences)",
             "importance": "high, medium, or low based on commercial significance",
-            "tags": ["relevant", "tags"]
+            "tags": ["relevant", "tags"],
+            "source_chunk_ids": ["Chunk IDs used for this item"],
+            "evidence_quotes": ["Exact quotes copied from the document excerpts (5-25 words each)"]
         }}
     ]
 }}
@@ -403,7 +465,10 @@ Focus on extracting and summarizing:
 - Partnership and distribution plans
 - Revenue projections and market share
 
-IMPORTANT: Transform raw data into readable summaries. Include specific numbers and projections where available."""
+IMPORTANT: Transform raw data into readable summaries. Include specific numbers and projections where available.
+- Do NOT add any information not explicitly stated in the document excerpts.
+- If you cannot find evidence quotes for an item, omit it.
+- Use only the ChunkID values shown in the excerpts for source_chunk_ids."""
 
 
 def build_context_from_chunks(chunks: List[Dict[str, Any]], max_tokens: int = 4000) -> str:
@@ -425,8 +490,11 @@ def build_context_from_chunks(chunks: List[Dict[str, Any]], max_tokens: int = 40
         source = metadata.get("source", "Unknown")
         page = metadata.get("start_page", "")
         section = metadata.get("section_heading", "")
+        chunk_id = chunk.get("id") or metadata.get("chunk_id")
 
         header = f"[Source: {source}"
+        if chunk_id:
+            header += f", ChunkID: {chunk_id}"
         if page:
             header += f", Page {page}"
         if section:

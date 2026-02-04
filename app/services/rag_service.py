@@ -1,3 +1,4 @@
+import json
 from typing import List, Dict, Any, Optional
 
 from sqlalchemy.orm import Session
@@ -5,13 +6,21 @@ from sqlalchemy.orm import Session
 from app.db.schema import Chunk, ProjectInsight
 from app.extraction.vectorizer import Vectorizer
 from app.models.chroma_client import ChromaClient
+from app.core.config import CREDIBLE_SOURCES, ALLOW_UNVERIFIED_COMPETITIVE_SOURCES
 from app.intelligence.llm_client import (
     get_llm_client,
     build_context_from_chunks,
     MOLECULE_EXTRACTION_PROMPT,
+    KEY_FINDINGS_SUMMARY_PROMPT,
     CLINICAL_EXTRACTION_PROMPT,
     STRATEGIC_EXTRACTION_PROMPT,
     RISK_EXTRACTION_PROMPT,
+)
+from app.intelligence.grounding import (
+    filter_grounded_items,
+    build_chunk_lookup,
+    evidence_quotes_supported,
+    sources_are_credible,
 )
 
 # ---------------------------------------------------------------------------
@@ -78,6 +87,7 @@ def _search_chunks(
                     seen_ids.add(chunk_id)
                     chunks.append(
                         {
+                            "id": chunk_id,
                             "content": results["documents"][0][i],
                             "metadata": results["metadatas"][0][i],
                             "distance": results["distances"][0][i],
@@ -88,24 +98,124 @@ def _search_chunks(
     return chunks
 
 
+def _filter_stored_insights(
+    insights: List[ProjectInsight],
+    require_credible_sources: bool = False,
+) -> List[ProjectInsight]:
+    """Filter stored insights to only those grounded in document chunks."""
+    if not insights:
+        return []
+
+    chroma_client = ChromaClient()
+    filtered: List[ProjectInsight] = []
+
+    for ins in insights:
+        extra = ins.extra_data or {}
+        source_chunk_ids = extra.get("source_chunk_ids") or []
+        if isinstance(source_chunk_ids, str):
+            source_chunk_ids = [source_chunk_ids]
+        evidence_quotes = extra.get("evidence_quotes") or []
+        if isinstance(evidence_quotes, str):
+            evidence_quotes = [evidence_quotes]
+
+        if not source_chunk_ids or not evidence_quotes:
+            continue
+
+        try:
+            chunk_data = chroma_client.get_by_ids(source_chunk_ids)
+        except Exception:
+            continue
+
+        chunk_contents = chunk_data.get("documents", []) or []
+        chunk_metadatas = chunk_data.get("metadatas", []) or []
+
+        if not evidence_quotes_supported(evidence_quotes, chunk_contents):
+            continue
+
+        if require_credible_sources:
+            chunk_lookup = {}
+            for idx, chunk_id in enumerate(source_chunk_ids):
+                chunk_lookup[chunk_id] = {
+                    "content": chunk_contents[idx] if idx < len(chunk_contents) else "",
+                    "source": (chunk_metadatas[idx] or {}).get("source", "") if idx < len(chunk_metadatas) else "",
+                }
+            if not sources_are_credible(
+                source_chunk_ids,
+                chunk_lookup,
+                CREDIBLE_SOURCES,
+                allow_unverified=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
+            ):
+                continue
+
+        filtered.append(ins)
+
+    return filtered
+
+
 # ---------------------------------------------------------------------------
 # Public API – one function per analysis endpoint
 # ---------------------------------------------------------------------------
 def get_key_findings(db: Session, project_id: int) -> List[Dict[str, Any]]:
-    """Return key-finding chunks for a project."""
+    """Return LLM-summarized key findings for a project."""
     chunks = db.query(Chunk).filter(
         Chunk.project_id == project_id,
         Chunk.is_key_finding == True,  # noqa: E712
     ).all()
 
+    if not chunks:
+        return []
+
+    # Prepare items for summarization
+    raw_items: List[Dict[str, Any]] = []
+    for c in chunks:
+        metadata = c.chunk_metadata or {}
+        raw_items.append(
+            {
+                "id": c.id,
+                "content": c.content[:2000],
+                "section_heading": metadata.get("section_heading"),
+                "page": metadata.get("start_page"),
+                "source": metadata.get("source"),
+            }
+        )
+
+    # Summarize in small batches to keep prompts compact
+    llm = get_llm_client()
+    summaries: Dict[int, str] = {}
+    batch_size = 6
+
+    for i in range(0, len(raw_items), batch_size):
+        batch = raw_items[i : i + batch_size]
+        items_json = json.dumps(batch, ensure_ascii=True)
+        extracted = llm.generate_json(
+            KEY_FINDINGS_SUMMARY_PROMPT.format(items_json=items_json),
+            system_prompt=(
+                "You are a pharma diligence analyst. Summarize findings clearly and accurately."
+            ),
+        )
+
+        items = extracted.get("items", [])
+        if not items and isinstance(extracted, dict):
+            items = extracted.get("summaries", [])
+
+        for item in items:
+            try:
+                item_id = int(item.get("id"))
+            except (TypeError, ValueError):
+                continue
+            summary = (item.get("summary") or "").strip()
+            if summary:
+                summaries[item_id] = summary
+
     return [
         {
             "id": c.id,
-            "content": c.content,
+            "content": summaries.get(c.id, c.content[:500]),
             "chunk_type": c.chunk_type,
             "section_heading": (c.chunk_metadata or {}).get("section_heading"),
             "page": (c.chunk_metadata or {}).get("start_page"),
             "source": (c.chunk_metadata or {}).get("source"),
+            "source_excerpt": c.content[:500],
         }
         for c in chunks
     ]
@@ -123,6 +233,7 @@ def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
         .all()
     )
 
+    insights = _filter_stored_insights(insights)
     if insights:
         return [
             {
@@ -133,6 +244,8 @@ def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
                 "evidence": (ins.extra_data or {}).get("evidence"),
                 "mitigation": (ins.extra_data or {}).get("mitigation"),
                 "source": (ins.extra_data or {}).get("source"),
+                "evidence_quotes": (ins.extra_data or {}).get("evidence_quotes", []),
+                "source_chunk_ids": (ins.extra_data or {}).get("source_chunk_ids", []),
             }
             for ins in insights
         ]
@@ -164,6 +277,11 @@ def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
         system_prompt="You are a pharmaceutical risk analyst. Identify and clearly describe risks.",
     )
 
+    grounded_risks = filter_grounded_items(
+        extracted_data.get("risks", []),
+        top_chunks,
+    )
+
     return [
         {
             "id": idx + 1,
@@ -173,8 +291,10 @@ def get_risks(db: Session, project_id: int) -> List[Dict[str, Any]]:
             "evidence": risk.get("evidence"),
             "mitigation": risk.get("mitigation"),
             "source": top_chunks[0]["metadata"].get("source") if top_chunks else None,
+            "evidence_quotes": risk.get("evidence_quotes", []),
+            "source_chunk_ids": risk.get("source_chunk_ids", []),
         }
-        for idx, risk in enumerate(extracted_data.get("risks", []))
+        for idx, risk in enumerate(grounded_risks)
     ]
 
 
@@ -211,6 +331,23 @@ def get_molecule_data(project_id: int) -> Optional[Dict[str, Any]]:
         ),
     )
 
+    chunk_lookup = build_chunk_lookup(top_chunks)
+    source_chunk_ids = extracted_data.get("source_chunk_ids") or []
+    if isinstance(source_chunk_ids, str):
+        source_chunk_ids = [source_chunk_ids]
+
+    evidence_quotes = extracted_data.get("evidence_quotes") or []
+    if isinstance(evidence_quotes, str):
+        evidence_quotes = [evidence_quotes]
+
+    if not source_chunk_ids or any(cid not in chunk_lookup for cid in source_chunk_ids):
+        return None
+    if not evidence_quotes_supported(
+        evidence_quotes,
+        [chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup],
+    ):
+        return None
+
     return {
         "name": extracted_data.get("name"),
         "mechanism": extracted_data.get("mechanism_of_action"),
@@ -220,6 +357,8 @@ def get_molecule_data(project_id: int) -> Optional[Dict[str, Any]]:
         "chemical_class": extracted_data.get("chemical_class"),
         "route_of_administration": extracted_data.get("route_of_administration"),
         "key_findings": extracted_data.get("key_findings", []),
+        "evidence_quotes": evidence_quotes,
+        "source_chunk_ids": source_chunk_ids,
         "chunks": [
             {
                 "content": chunk["content"][:500],
@@ -244,6 +383,7 @@ def get_clinical_highlights(db: Session, project_id: int) -> List[Dict[str, Any]
         .all()
     )
 
+    insights = _filter_stored_insights(insights)
     if insights:
         return [
             {
@@ -256,6 +396,8 @@ def get_clinical_highlights(db: Session, project_id: int) -> List[Dict[str, Any]
                 "statistical_significance": (ins.extra_data or {}).get("statistical_significance"),
                 "patient_population": (ins.extra_data or {}).get("patient_population"),
                 "source": (ins.extra_data or {}).get("source"),
+                "evidence_quotes": (ins.extra_data or {}).get("evidence_quotes", []),
+                "source_chunk_ids": (ins.extra_data or {}).get("source_chunk_ids", []),
             }
             for ins in insights
         ]
@@ -298,6 +440,11 @@ def get_clinical_highlights(db: Session, project_id: int) -> List[Dict[str, Any]
         if not highlights:
             highlights = extracted_data.get("items", [])
 
+    grounded_highlights = filter_grounded_items(
+        highlights,
+        top_chunks,
+    )
+
     return [
         {
             "id": idx + 1,
@@ -309,8 +456,10 @@ def get_clinical_highlights(db: Session, project_id: int) -> List[Dict[str, Any]
             "statistical_significance": h.get("statistical_significance"),
             "patient_population": h.get("patient_population"),
             "source": top_chunks[0]["metadata"].get("source") if top_chunks else None,
+            "evidence_quotes": h.get("evidence_quotes", []),
+            "source_chunk_ids": h.get("source_chunk_ids", []),
         }
-        for idx, h in enumerate(highlights)
+        for idx, h in enumerate(grounded_highlights)
     ]
 
 
@@ -326,6 +475,11 @@ def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any
         .all()
     )
 
+    filtered: List[ProjectInsight] = []
+    for ins in insights:
+        require_credible = ins.category in ("commercial", "strategic")
+        filtered.extend(_filter_stored_insights([ins], require_credible_sources=require_credible))
+    insights = filtered
     if insights:
         return [
             {
@@ -335,6 +489,8 @@ def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any
                 "importance": (ins.importance or "medium").title(),
                 "actionable_insight": (ins.extra_data or {}).get("actionable_insight"),
                 "source": (ins.extra_data or {}).get("source"),
+                "evidence_quotes": (ins.extra_data or {}).get("evidence_quotes", []),
+                "source_chunk_ids": (ins.extra_data or {}).get("source_chunk_ids", []),
             }
             for ins in insights
         ]
@@ -380,6 +536,14 @@ def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any
         if not highlights:
             highlights = extracted_data.get("items", [])
 
+    grounded_highlights = filter_grounded_items(
+        highlights,
+        top_chunks,
+        require_credible_sources=True,
+        credible_sources=CREDIBLE_SOURCES,
+        allow_unverified_sources=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
+    )
+
     return [
         {
             "id": idx + 1,
@@ -388,8 +552,10 @@ def get_strategic_highlights(db: Session, project_id: int) -> List[Dict[str, Any
             "importance": h.get("importance", "Medium"),
             "actionable_insight": h.get("actionable_insight"),
             "source": top_chunks[0]["metadata"].get("source") if top_chunks else None,
+            "evidence_quotes": h.get("evidence_quotes", []),
+            "source_chunk_ids": h.get("source_chunk_ids", []),
         }
-        for idx, h in enumerate(highlights)
+        for idx, h in enumerate(grounded_highlights)
     ]
 
 
@@ -408,6 +574,7 @@ def get_asset_sections(db: Session, project_id: int) -> List[Dict[str, Any]]:
         )
         .all()
     )
+    insights = _filter_stored_insights(insights, require_credible_sources=True)
 
     # Group by category
     category_items = {}

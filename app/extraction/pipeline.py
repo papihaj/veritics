@@ -32,6 +32,12 @@ from app.intelligence.llm_client import (
     IP_EXTRACTION_PROMPT,
     COMMERCIAL_EXTRACTION_PROMPT,
 )
+from app.intelligence.grounding import (
+    filter_grounded_items,
+    build_chunk_lookup,
+    evidence_quotes_supported,
+)
+from app.core.config import CREDIBLE_SOURCES, ALLOW_UNVERIFIED_COMPETITIVE_SOURCES
 
 # Load environment variables
 env_path = Path(__file__).parent.parent.parent / ".env"
@@ -412,6 +418,7 @@ class DocumentProcessor:
                                     if chunk_id not in seen_ids:
                                         seen_ids.add(chunk_id)
                                         relevant_chunks.append({
+                                            "id": chunk_id,
                                             "content": results["documents"][0][i],
                                             "metadata": results["metadatas"][0][i],
                                             "distance": results["distances"][0][i]
@@ -437,7 +444,24 @@ class DocumentProcessor:
 
                     # Handle molecule specially (single object, not array)
                     if category == "molecule":
-                        if extracted_data and extracted_data.get("name"):
+                        chunk_lookup = build_chunk_lookup(top_chunks)
+                        source_chunk_ids = extracted_data.get("source_chunk_ids") or []
+                        if isinstance(source_chunk_ids, str):
+                            source_chunk_ids = [source_chunk_ids]
+                        evidence_quotes = extracted_data.get("evidence_quotes") or []
+                        if isinstance(evidence_quotes, str):
+                            evidence_quotes = [evidence_quotes]
+                        valid_molecule = (
+                            bool(extracted_data)
+                            and extracted_data.get("name")
+                            and source_chunk_ids
+                            and all(cid in chunk_lookup for cid in source_chunk_ids)
+                            and evidence_quotes_supported(
+                                evidence_quotes,
+                                [chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup],
+                            )
+                        )
+                        if valid_molecule:
                             # Store molecule info as a single insight
                             insight = ProjectInsight(
                                 project_id=project_id,
@@ -457,6 +481,8 @@ class DocumentProcessor:
                                     "chemical_class": extracted_data.get("chemical_class"),
                                     "route_of_administration": extracted_data.get("route_of_administration"),
                                     "key_findings": extracted_data.get("key_findings", []),
+                                    "evidence_quotes": evidence_quotes,
+                                    "source_chunk_ids": source_chunk_ids,
                                     "source": source_filename,
                                 }
                             )
@@ -468,6 +494,14 @@ class DocumentProcessor:
 
                     # Get items from extracted data
                     items = extracted_data.get(config["result_key"], [])
+                    require_credible = category in ("commercial", "strategic")
+                    items = filter_grounded_items(
+                        items,
+                        top_chunks,
+                        require_credible_sources=require_credible,
+                        credible_sources=CREDIBLE_SOURCES,
+                        allow_unverified_sources=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
+                    )
 
                     # Store each item as an insight
                     count = 0
@@ -496,6 +530,8 @@ class DocumentProcessor:
                                 "mitigation": item.get("mitigation"),
                                 "actionable_insight": item.get("actionable_insight"),
                                 "tags": item.get("tags", []),
+                                "evidence_quotes": item.get("evidence_quotes", []),
+                                "source_chunk_ids": item.get("source_chunk_ids", []),
                             }
                         )
                         db.add(insight)

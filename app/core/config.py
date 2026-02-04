@@ -22,6 +22,33 @@ EMBEDDING_DIMENSION = 384
 CHROMA_DIR = DATA_DIR / "chroma"
 CHROMA_COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "pharma_chunks")
 
+# Source credibility configuration (for competitive/market analysis)
+DEFAULT_CREDIBLE_SOURCES = [
+    "fda.gov",
+    "ema.europa.eu",
+    "clinicaltrials.gov",
+    "nih.gov",
+    "who.int",
+    "pubmed",
+    "nejm",
+    "thelancet",
+    "jama",
+    "iqvia",
+    "evaluate",
+    "globaldata",
+    "statista",
+    "frost",
+    "clarivate",
+]
+CREDIBLE_SOURCES = [
+    s.strip().lower()
+    for s in os.getenv("CREDIBLE_SOURCES", ",".join(DEFAULT_CREDIBLE_SOURCES)).split(",")
+    if s.strip()
+]
+ALLOW_UNVERIFIED_COMPETITIVE_SOURCES = (
+    os.getenv("ALLOW_UNVERIFIED_COMPETITIVE_SOURCES", "false").lower() == "true"
+)
+
 # AWS S3 Configuration
 AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
 AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
