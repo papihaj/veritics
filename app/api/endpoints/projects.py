@@ -1,9 +1,12 @@
+import json
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.extraction.pipeline import process_document_async
-from app.schemas import ProjectCreate, ProjectUpdate
+from app.schemas import AskQuestionRequest, ProjectCreate, ProjectUpdate
 from app.services import project_service, rag_service
 from app.services.s3_service import upload_file as s3_upload
 
@@ -84,6 +87,24 @@ async def update_project(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update project: {str(e)}")
+
+
+@router.delete("/projects/{project_id}")
+async def delete_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Delete a project and all associated files, insights, and vectors."""
+    try:
+        result = project_service.delete_project(db, project_id, user.id)
+        if not result:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"message": "Project deleted successfully", "project_id": project_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete project: {str(e)}")
 
 
 # ── Project-file management ───────────────────────────────────────────────
@@ -412,9 +433,33 @@ async def get_team_questions(
 @router.post("/projects/{project_id}/ask")
 async def ask_question(
     project_id: int,
-    question: str,
+    payload: AskQuestionRequest,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    # TODO: Implement RAG-based Q&A
-    return {"answer": None, "citations": []}
+    if not project_service.verify_project_ownership(db, project_id, user.id):
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    question = payload.question.strip()
+    section = (payload.section or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question is required")
+    if section.lower() == "all sections":
+        section = ""
+
+    answer, citations = rag_service.answer_question(
+        db,
+        project_id=project_id,
+        question=question,
+        section=section,
+    )
+
+    def event_stream():
+        chunk_size = 220
+        for i in range(0, len(answer), chunk_size):
+            yield f"data: {json.dumps({'type': 'chunk', 'content': answer[i:i + chunk_size]})}\n\n"
+
+        yield f"data: {json.dumps({'type': 'citations', 'citations': citations})}\n\n"
+        yield "data: {\"type\": \"done\"}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")

@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timedelta
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -8,6 +9,9 @@ from app.models.chroma_client import get_chroma_client
 from app.services.s3_service import delete_file as s3_delete
 
 logger = logging.getLogger(__name__)
+
+# Maximum time a file can be in "pending" or "processing" before considered stale
+MAX_PROCESSING_TIME_MINUTES = 10
 
 
 def _get_molecule_phases_batch(db: Session, project_ids: list[int]) -> dict[int, str | None]:
@@ -209,7 +213,11 @@ def create_project_file(db: Session, project_id: int, filename: str, s3_key: str
 
 
 def get_file_status(db: Session, project_id: int, file_id: int):
-    """Get processing status for a file. Returns None if not found."""
+    """Get processing status for a file. Returns None if not found.
+    
+    Also checks for stale files that have been processing for too long
+    and marks them as failed to prevent infinite polling.
+    """
     project_file = (
         db.query(ProjectFile)
         .filter(
@@ -221,6 +229,22 @@ def get_file_status(db: Session, project_id: int, file_id: int):
 
     if not project_file:
         return None
+
+    # Check for stale processing files and mark them as failed
+    if project_file.status in ("pending", "processing"):
+        stale_threshold = datetime.utcnow() - timedelta(minutes=MAX_PROCESSING_TIME_MINUTES)
+        if project_file.uploaded_at < stale_threshold:
+            logger.warning(
+                f"File {file_id} has been in '{project_file.status}' status for over "
+                f"{MAX_PROCESSING_TIME_MINUTES} minutes. Marking as failed."
+            )
+            project_file.status = "failed"
+            project_file.error_message = (
+                f"Processing timeout: file has been in '{project_file.status}' "
+                f"status for over {MAX_PROCESSING_TIME_MINUTES} minutes"
+            )
+            db.commit()
+            db.refresh(project_file)
 
     chunk_count = None
     if project_file.status == "completed" and project_file.document_id:
@@ -277,4 +301,37 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
 
     db.delete(project_file)
     db.commit()
+    return True
+
+
+def delete_project(db: Session, project_id: int, user_id: str):
+    """
+    Delete a project and all associated data:
+    - All project files (S3, ChromaDB, SQLite chunks/documents)
+    - All project insights
+    - The project itself
+    Returns None if project doesn't exist or user doesn't own it.
+    """
+    project = (
+        db.query(Project)
+        .filter(Project.id == project_id, Project.user_id == user_id)
+        .first()
+    )
+
+    if not project:
+        return None
+
+    # Delete all project files (this handles S3, ChromaDB, chunks, documents)
+    project_files = db.query(ProjectFile).filter(ProjectFile.project_id == project_id).all()
+    for pf in project_files:
+        delete_project_file(db, project_id, pf.id)
+
+    # Delete all project insights
+    db.query(ProjectInsight).filter(ProjectInsight.project_id == project_id).delete()
+
+    # Delete the project itself
+    db.delete(project)
+    db.commit()
+
+    logger.info(f"Deleted project {project_id} with {len(project_files)} files")
     return True

@@ -3,6 +3,7 @@ import {
   Beaker,
   FolderOpen,
   TrendingUp,
+  MessageSquare,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +37,12 @@ export function ProjectSidebar() {
       label: "Decision Support",
       icon: TrendingUp,
       path: `/projects/${projectId}/decision-support`,
+    },
+    {
+      id: "chat",
+      label: "Chatbot",
+      icon: MessageSquare,
+      path: `/projects/${projectId}/chat`,
     },
   ];
 

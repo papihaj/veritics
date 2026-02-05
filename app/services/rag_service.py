@@ -55,6 +55,19 @@ ASSET_CATEGORY_INFO = {
     },
 }
 
+CHATBOT_SECTION_KEYWORDS = {
+    "Program Overview & Corporate": ["program overview", "corporate", "company overview"],
+    "Preclinical/Biology": ["preclinical", "biology", "in vitro", "in vivo"],
+    "Nonclinical/Toxicology": ["nonclinical", "toxicology", "tox", "safety pharmacology"],
+    "CMC": ["cmc", "chemistry", "manufacturing", "controls", "formulation"],
+    "Clinical": ["clinical", "trial", "phase"],
+    "Regulatory": ["regulatory", "fda", "ema", "submission", "nda", "bla"],
+    "Intellectual Property": ["intellectual property", "ip", "patent", "exclusivity"],
+    "Legal / Corporate": ["legal", "corporate", "agreement", "contract"],
+    "Manufacturing/CMO/Supply Chain": ["manufacturing", "cmo", "supply chain", "vendor"],
+    "Commercial/Market": ["commercial", "market", "pricing", "reimbursement"],
+}
+
 
 # ---------------------------------------------------------------------------
 # Shared helper
@@ -108,6 +121,61 @@ def _filter_stored_insights(insights: list[ProjectInsight]) -> list[ProjectInsig
     # Insights are already validated during extraction in pipeline.py
     # Just return insights that have content (basic sanity check)
     return [ins for ins in insights if ins.content]
+
+
+def _matches_section(section: str, section_heading: str | None) -> bool:
+    if not section:
+        return True
+    if not section_heading:
+        return False
+
+    normalized_heading = section_heading.lower()
+    normalized_section = section.lower()
+    if normalized_section in normalized_heading:
+        return True
+
+    keywords = CHATBOT_SECTION_KEYWORDS.get(section, [])
+    return any(keyword in normalized_heading for keyword in keywords)
+
+
+def _filter_chunks_by_section(
+    chunks: list[dict[str, Any]], section: str
+) -> list[dict[str, Any]]:
+    if not section or section.lower() == "all sections":
+        return chunks
+
+    filtered = []
+    for chunk in chunks:
+        metadata = chunk.get("metadata") or {}
+        if _matches_section(section, metadata.get("section_heading")):
+            filtered.append(chunk)
+    return filtered
+
+
+def _build_citations(chunks: list[dict[str, Any]], limit: int = 5) -> list[dict[str, Any]]:
+    citations = []
+    seen: set[tuple[str | None, int | None]] = set()
+
+    for chunk in chunks:
+        metadata = chunk.get("metadata") or {}
+        source = metadata.get("source")
+        page_value = metadata.get("start_page")
+        page = None
+        if page_value is not None:
+            try:
+                page = int(page_value)
+            except (TypeError, ValueError):
+                page = None
+
+        key = (source, page)
+        if key in seen:
+            continue
+        seen.add(key)
+        citations.append({"source": source, "page": page})
+        if len(citations) >= limit:
+            break
+
+    return citations
 
 
 # ---------------------------------------------------------------------------
@@ -428,10 +496,43 @@ def get_clinical_highlights(db: Session, project_id: int) -> list[dict[str, Any]
         if not highlights:
             highlights = extracted_data.get("items", [])
 
+    # Use non-strict mode since this is from the source document
     grounded_highlights = filter_grounded_items(
         highlights,
         top_chunks,
+        strict_quote_matching=False,
     )
+    
+    # Store the extracted highlights for future requests (avoid repeated LLM calls)
+    source_filename = top_chunks[0]["metadata"].get("source") if top_chunks else None
+    for h in grounded_highlights[:10]:
+        content = h.get("content", "")
+        if not content:
+            continue
+        insight = ProjectInsight(
+            project_id=project_id,
+            category="clinical",
+            insight_type="highlight",
+            title=h.get("title", "Clinical Finding")[:500],
+            content=content,
+            importance="medium",
+            extra_data={
+                "trial_phase": h.get("trial_phase"),
+                "endpoint": h.get("endpoint_type"),
+                "result": h.get("result"),
+                "statistical_significance": h.get("statistical_significance"),
+                "patient_population": h.get("patient_population"),
+                "source": source_filename,
+                "evidence_quotes": h.get("evidence_quotes", []),
+                "source_chunk_ids": h.get("source_chunk_ids", []),
+            },
+        )
+        db.add(insight)
+    
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
 
     return [
         {
@@ -443,7 +544,7 @@ def get_clinical_highlights(db: Session, project_id: int) -> list[dict[str, Any]
             "result": h.get("result"),
             "statistical_significance": h.get("statistical_significance"),
             "patient_population": h.get("patient_population"),
-            "source": top_chunks[0]["metadata"].get("source") if top_chunks else None,
+            "source": source_filename,
             "evidence_quotes": h.get("evidence_quotes", []),
             "source_chunk_ids": h.get("source_chunk_ids", []),
         }
@@ -592,3 +693,47 @@ def get_asset_sections(db: Session, project_id: int) -> list[dict[str, Any]]:
         for cat_key, info in ASSET_CATEGORY_INFO.items()
         if cat_key in category_items and category_items[cat_key]
     ]
+
+
+def answer_question(
+    db: Session,
+    project_id: int,
+    question: str,
+    section: str,
+) -> tuple[str, list[dict[str, Any]]]:
+    vectorizer = get_vectorizer()
+    chroma_client = get_chroma_client()
+
+    raw_chunks = _search_chunks(
+        project_id,
+        [question],
+        chroma_client,
+        vectorizer,
+        n_results=12,
+    )
+
+    section_chunks = _filter_chunks_by_section(raw_chunks, section)
+    if not section_chunks:
+        return (
+            "I could not find sources for that section yet. Try another section or upload more documents.",
+            [],
+        )
+
+    top_chunks = section_chunks[:10]
+    context = build_context_from_chunks(top_chunks)
+    llm = get_llm_client()
+
+    prompt = (
+        "You are a pharma diligence analyst. Answer the user question using only the "
+        "document excerpts. If the answer is not present, say you could not find it in the "
+        "current section sources. Keep the answer concise and factual.\n\n"
+        f"QUESTION: {question}\n\n"
+        f"DOCUMENT EXCERPTS:\n{context}\n"
+    )
+
+    answer = (llm.generate(prompt) or "").strip()
+    if not answer:
+        answer = "I could not find enough information in the selected section to answer that question."
+
+    citations = _build_citations(top_chunks)
+    return answer, citations

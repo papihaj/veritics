@@ -349,6 +349,16 @@ export interface AssetSection {
   icon?: string;
 }
 
+export interface ChatCitation {
+  source: string | null;
+  page: number | null;
+}
+
+export interface AskQuestionRequest {
+  question: string;
+  section?: string;
+}
+
 // Projects API
 export const projectsApi = {
   async create(data: CreateProjectRequest): Promise<Project> {
@@ -377,6 +387,13 @@ export const projectsApi = {
     const response = await fetchWithAuth(`/projects/${projectId}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
+    });
+    return response.json();
+  },
+
+  async delete(projectId: number): Promise<{ message: string; project_id: number }> {
+    const response = await fetchWithAuth(`/projects/${projectId}`, {
+      method: 'DELETE',
     });
     return response.json();
   },
@@ -460,5 +477,12 @@ export const projectsApi = {
       method: 'GET',
     });
     return response.json();
+  },
+
+  async askQuestion(projectId: number, data: AskQuestionRequest): Promise<Response> {
+    return fetchWithAuth(`/projects/${projectId}/ask`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   },
 };
