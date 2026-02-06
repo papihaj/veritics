@@ -27,6 +27,7 @@ from app.intelligence.llm_client import (
     CLINICAL_EXTRACTION_PROMPT,
     COMMERCIAL_EXTRACTION_PROMPT,
     IP_EXTRACTION_PROMPT,
+    KEY_FINDINGS_SUMMARY_PROMPT,
     MANUFACTURING_EXTRACTION_PROMPT,
     MOLECULE_EXTRACTION_PROMPT,
     REGULATORY_EXTRACTION_PROMPT,
@@ -569,6 +570,139 @@ class DocumentProcessor:
         finally:
             db.close()
 
+    def extract_key_findings(self, project_id: int, source_filename: str) -> int:
+        """
+        Summarize key finding chunks using LLM and store as ProjectInsight records.
+        This pre-computes summaries so the endpoint can return them instantly.
+
+        Returns:
+            Number of key findings extracted and stored
+        """
+        import json
+
+        db = SessionLocal()
+        llm = self._get_llm_client()
+
+        try:
+            # Clear existing key_finding insights to avoid duplicates on re-processing
+            deleted = (
+                db.query(ProjectInsight)
+                .filter(
+                    ProjectInsight.project_id == project_id,
+                    ProjectInsight.category == "key_finding",
+                )
+                .delete()
+            )
+            if deleted > 0:
+                logger.info(f"Cleared {deleted} existing key_finding insights for project {project_id}")
+            db.commit()
+
+            # Get key finding chunks
+            chunks = (
+                db.query(Chunk)
+                .filter(
+                    Chunk.project_id == project_id,
+                    Chunk.is_key_finding == True,  # noqa: E712
+                )
+                .order_by(Chunk.chunk_index)
+                .limit(30)  # Limit to top 30 key findings
+                .all()
+            )
+
+            if not chunks:
+                return 0
+
+            # Prepare items for summarization
+            raw_items = []
+            for c in chunks:
+                metadata = c.chunk_metadata or {}
+                raw_items.append({
+                    "id": c.id,
+                    "content": c.content[:2000],
+                    "section_heading": metadata.get("section_heading"),
+                    "page": metadata.get("start_page"),
+                    "source": metadata.get("source"),
+                })
+
+            # Summarize in batches
+            summaries = {}
+            batch_size = 10  # Larger batches for fewer LLM calls
+
+            for i in range(0, len(raw_items), batch_size):
+                batch = raw_items[i : i + batch_size]
+                items_json = json.dumps(batch, ensure_ascii=True)
+
+                try:
+                    extracted = llm.generate_json(
+                        KEY_FINDINGS_SUMMARY_PROMPT.format(items_json=items_json),
+                        system_prompt="You are a pharma diligence analyst. Summarize findings clearly and accurately.",
+                    )
+
+                    items = extracted.get("items", [])
+                    if not items and isinstance(extracted, dict):
+                        items = extracted.get("summaries", [])
+
+                    for item in items:
+                        try:
+                            item_id = int(item.get("id"))
+                            summary = (item.get("summary") or "").strip()
+                            confidence = item.get("confidence", "medium")
+                            if summary:
+                                summaries[item_id] = {
+                                    "summary": summary,
+                                    "confidence": confidence,
+                                }
+                        except (TypeError, ValueError):
+                            continue
+                except Exception as e:
+                    logger.warning(f"LLM summarization batch failed: {e}")
+                    continue
+
+            # Store each summarized finding as a ProjectInsight
+            count = 0
+            for c in chunks:
+                summary_data = summaries.get(c.id)
+                metadata = c.chunk_metadata or {}
+
+                # Use summary if available, otherwise truncate raw content
+                if summary_data:
+                    content = summary_data["summary"]
+                    importance = "high" if summary_data["confidence"] == "high" else "medium"
+                else:
+                    content = c.content[:500]
+                    importance = "medium"
+
+                insight = ProjectInsight(
+                    project_id=project_id,
+                    category="key_finding",
+                    insight_type="finding",
+                    title=metadata.get("section_heading", "Key Finding"),
+                    content=content,
+                    importance=importance,
+                    extra_data={
+                        "source": source_filename,
+                        "page": metadata.get("start_page"),
+                        "section_heading": metadata.get("section_heading"),
+                        "chunk_id": c.id,
+                        "chunk_type": c.chunk_type,
+                        "source_excerpt": c.content[:300],
+                    },
+                )
+                db.add(insight)
+                count += 1
+
+            db.commit()
+            logger.info(f"Stored {count} key finding insights for project {project_id}")
+            return count
+
+        except Exception as e:
+            logger.error(f"Error extracting key findings: {e}")
+            db.rollback()
+            return 0
+
+        finally:
+            db.close()
+
     def process_file(self, project_file_id: int, project_id: int) -> dict[str, Any]:
         """
         Process a single file through the full pipeline.
@@ -664,6 +798,16 @@ class DocumentProcessor:
                     # Don't fail the whole pipeline if LLM extraction fails
                     logger.warning(f"LLM extraction failed (non-fatal): {e}")
                     insights_count = {"error": str(e)}
+
+                # Step 7: Extract and summarize key findings
+                key_findings_count = 0
+                try:
+                    logger.info(f"Starting key findings extraction for project {project_id}...")
+                    key_findings_count = self.extract_key_findings(project_id, project_file.filename)
+                    logger.info(f"Key findings extraction complete: {key_findings_count} findings")
+                    insights_count["key_finding"] = key_findings_count
+                except Exception as e:
+                    logger.warning(f"Key findings extraction failed (non-fatal): {e}")
 
                 # Update status to completed
                 self._update_file_status(db, project_file_id, "completed")

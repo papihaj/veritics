@@ -114,13 +114,47 @@ def _filter_stored_insights(insights: list[ProjectInsight]) -> list[ProjectInsig
 # Public API – one function per analysis endpoint
 # ---------------------------------------------------------------------------
 def get_key_findings(db: Session, project_id: int) -> list[dict[str, Any]]:
-    """Return LLM-summarized key findings for a project."""
+    """Return key findings for a project.
+
+    First checks for pre-computed insights (fast), then falls back to
+    on-demand LLM summarization for legacy projects without stored insights.
+    """
+    # First, check for pre-computed key finding insights (instant)
+    insights = (
+        db.query(ProjectInsight)
+        .filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "key_finding",
+        )
+        .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
+        .all()
+    )
+
+    if insights:
+        # Return pre-computed insights - fast path
+        return [
+            {
+                "id": ins.id,
+                "content": ins.content,
+                "chunk_type": (ins.extra_data or {}).get("chunk_type", "text"),
+                "section_heading": ins.title or (ins.extra_data or {}).get("section_heading"),
+                "page": (ins.extra_data or {}).get("page"),
+                "source": (ins.extra_data or {}).get("source"),
+                "source_excerpt": (ins.extra_data or {}).get("source_excerpt", ""),
+            }
+            for ins in insights
+        ]
+
+    # Fallback: on-demand summarization for legacy projects
+    # This is slow but ensures backwards compatibility
     chunks = (
         db.query(Chunk)
         .filter(
             Chunk.project_id == project_id,
             Chunk.is_key_finding == True,  # noqa: E712
         )
+        .order_by(Chunk.chunk_index)
+        .limit(20)  # Limit to reduce LLM calls
         .all()
     )
 
@@ -141,10 +175,10 @@ def get_key_findings(db: Session, project_id: int) -> list[dict[str, Any]]:
             }
         )
 
-    # Summarize in small batches to keep prompts compact
+    # Summarize in batches
     llm = get_llm_client()
     summaries: dict[int, str] = {}
-    batch_size = 6
+    batch_size = 10  # Larger batches for fewer LLM calls
 
     for i in range(0, len(raw_items), batch_size):
         batch = raw_items[i : i + batch_size]
