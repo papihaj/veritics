@@ -508,15 +508,43 @@ function transformAssetItems(items: AssetSection["items"]): {
   return { keyParameters, keyFindings };
 }
 
-// Build category data from all sources
+// Build category data from all sources - show all categories, but only populate data for tagged ones
 function buildCategoryData(
   assets: AssetSection[],
   clinicalHighlights: ClinicalHighlight[],
   strategicHighlights: StrategicHighlight[],
   risks: Risk[],
   keyFindings: KeyFinding[],
-  projectFiles: { filename: string; status: string }[] = []
+  projectFiles: { filename: string; status: string; categories?: string[] }[] = []
 ): CategoryData[] {
+  // Map file tags to UI category names
+  const tagToCategoryUI: Record<string, string> = {
+    Clinical: "Clinical",
+    Regulatory: "Regulatory",
+    Manufacturing: "Manufacturing (CMC)",
+    IP: "Intellectual Property",
+    Commercial: "Commercial",
+  };
+
+  // Get the set of categories that have at least one tagged file
+  const taggedCategories = new Set<string>();
+  const filesByCategory = new Map<string, typeof projectFiles>();
+
+  projectFiles.forEach((file) => {
+    if (file.categories && file.categories.length > 0) {
+      file.categories.forEach((tag) => {
+        const uiCategory = tagToCategoryUI[tag];
+        if (uiCategory) {
+          taggedCategories.add(uiCategory);
+          if (!filesByCategory.has(uiCategory)) {
+            filesByCategory.set(uiCategory, []);
+          }
+          filesByCategory.get(uiCategory)!.push(file);
+        }
+      });
+    }
+  });
+
   // Category name mapping from backend to UI
   const categoryMapping: Record<string, string> = {
     Clinical: "Clinical",
@@ -530,13 +558,9 @@ function buildCategoryData(
     ip: "Intellectual Property",
     Commercial: "Commercial",
     commercial: "Commercial",
-    Strategic: "Strategic",
-    strategic: "Strategic",
-    "Risk Analysis": "Risk Analysis",
-    risk: "Risk Analysis",
   };
 
-  // Categories to display (in order)
+  // Show ALL categories, but only populate data for tagged ones
   const categoriesToShow = [
     "Clinical",
     "Regulatory",
@@ -553,116 +577,102 @@ function buildCategoryData(
     assetMap.set(normalizedCategory, section);
   });
 
-  // Transform clinical highlights
-  const clinicalTransformed = transformClinicalHighlights(clinicalHighlights);
+  // Transform clinical highlights (only if Clinical is tagged)
+  const clinicalTransformed = taggedCategories.has("Clinical")
+    ? transformClinicalHighlights(clinicalHighlights)
+    : { keyParameters: [], keyFindings: [] };
 
-  // Transform strategic highlights
-  const strategicTransformed = transformStrategicHighlights(strategicHighlights);
+  // Transform strategic highlights (only if Commercial is tagged)
+  const strategicTransformed = taggedCategories.has("Commercial")
+    ? transformStrategicHighlights(strategicHighlights)
+    : { keyParameters: [], keyFindings: [] };
 
-  // Transform risks (these could go into Clinical or a separate Risk section)
+  // Transform risks (only show in categories that are tagged)
   const riskFindings = transformRisks(risks);
 
-  // Transform general key findings
+  // Transform general key findings - these are shown ONLY in categories that match file tags
   const generalFindings = transformKeyFindings(keyFindings);
 
-  // Build the category data
-  return categoriesToShow.map((category, catIndex) => {
-    const section = assetMap.get(category);
+  // Build the category data for ALL categories
+  return categoriesToShow.map((category) => {
+    // Check if this category has any tagged files
+    const isTagged = taggedCategories.has(category);
+
+    // Only get asset data if the category is tagged
+    const section = isTagged ? assetMap.get(category) : undefined;
     const assetTransformed = section
       ? transformAssetItems(section.items)
       : { keyParameters: [], keyFindings: [] };
 
-    // Merge data based on category
+    // Get files tagged with this category (empty if not tagged)
+    const categoryFiles = isTagged ? (filesByCategory.get(category) || []) : [];
+
+    // Merge data based on category - only if tagged
     let keyParams: KeyParameter[] = [];
     let keyFindingsItems: KeyFindingItem[] = [];
 
-    if (category === "Clinical") {
-      // Clinical section gets clinical highlights + clinical assets + some risks
-      keyParams = [
-        ...clinicalTransformed.keyParameters,
-        ...assetTransformed.keyParameters,
-      ];
-      keyFindingsItems = [
-        ...clinicalTransformed.keyFindings,
-        ...assetTransformed.keyFindings,
-        // Add clinical-related risks
-        ...riskFindings.filter(
-          (r) =>
-            r.text.toLowerCase().includes("safety") ||
-            r.text.toLowerCase().includes("adverse") ||
-            r.text.toLowerCase().includes("clinical")
-        ),
-      ];
-    } else if (category === "Commercial") {
-      // Commercial gets strategic highlights + commercial assets
-      keyParams = [
-        ...strategicTransformed.keyParameters,
-        ...assetTransformed.keyParameters,
-      ];
-      keyFindingsItems = [
-        ...strategicTransformed.keyFindings,
-        ...assetTransformed.keyFindings,
-      ];
-    } else {
-      // Other categories get their asset data + any relevant general findings
-      keyParams = assetTransformed.keyParameters;
-      keyFindingsItems = assetTransformed.keyFindings;
-
-      // Add relevant general findings based on category keywords
-      const categoryKeywords: Record<string, string[]> = {
-        Regulatory: ["fda", "ema", "approval", "regulatory", "submission"],
-        "Manufacturing (CMC)": [
-          "manufacturing",
-          "production",
-          "formulation",
-          "cmc",
-          "scale",
-        ],
-        "Intellectual Property": ["patent", "ip", "exclusivity", "license"],
-      };
-
-      const keywords = categoryKeywords[category] || [];
-      if (keywords.length > 0) {
-        const relevantFindings = generalFindings.filter((f) =>
-          keywords.some((kw) => f.text.toLowerCase().includes(kw))
-        );
-        keyFindingsItems = [...keyFindingsItems, ...relevantFindings];
-
-        // Also add relevant risks
-        const relevantRisks = riskFindings.filter((r) =>
-          keywords.some((kw) => r.text.toLowerCase().includes(kw))
-        );
-        keyFindingsItems = [...keyFindingsItems, ...relevantRisks];
+    if (isTagged) {
+      if (category === "Clinical") {
+        // Clinical section gets clinical highlights + clinical assets + some risks
+        keyParams = [
+          ...clinicalTransformed.keyParameters,
+          ...assetTransformed.keyParameters,
+        ];
+        keyFindingsItems = [
+          ...clinicalTransformed.keyFindings,
+          ...assetTransformed.keyFindings,
+          // Add clinical-related risks
+          ...riskFindings.filter(
+            (r) =>
+              r.text.toLowerCase().includes("safety") ||
+              r.text.toLowerCase().includes("adverse") ||
+              r.text.toLowerCase().includes("clinical")
+          ),
+          // Add general key findings for Clinical category
+          ...generalFindings,
+        ];
+      } else if (category === "Commercial") {
+        // Commercial gets strategic highlights + commercial assets
+        keyParams = [
+          ...strategicTransformed.keyParameters,
+          ...assetTransformed.keyParameters,
+        ];
+        keyFindingsItems = [
+          ...strategicTransformed.keyFindings,
+          ...assetTransformed.keyFindings,
+        ];
+      } else {
+        // Other categories get their asset data only
+        keyParams = assetTransformed.keyParameters;
+        keyFindingsItems = assetTransformed.keyFindings;
       }
+
+      // Deduplicate key findings by text
+      const seenTexts = new Set<string>();
+      keyFindingsItems = keyFindingsItems.filter((f) => {
+        const key = f.text.substring(0, 100);
+        if (seenTexts.has(key)) return false;
+        seenTexts.add(key);
+        return true;
+      });
     }
 
-    // Deduplicate key findings by text
-    const seenTexts = new Set<string>();
-    keyFindingsItems = keyFindingsItems.filter((f) => {
-      const key = f.text.substring(0, 100);
-      if (seenTexts.has(key)) return false;
-      seenTexts.add(key);
-      return true;
-    });
-
-    // Create documents from project files (simplified - in real app would filter by category)
-    const documents: Document[] = projectFiles
-      .slice(catIndex * 2, catIndex * 2 + 3)
-      .map((file, idx) => ({
-        id: `doc-${catIndex}-${idx}`,
-        fileName: file.filename,
-        status:
-          file.status === "completed"
-            ? ("approved" as const)
-            : ("pending_review" as const),
-        approver:
-          file.status === "completed"
-            ? {
-                initials: "SC",
-                name: "System Completed",
-              }
-            : undefined,
-      }));
+    // Create documents from files tagged with this category (empty if not tagged)
+    const documents: Document[] = categoryFiles.map((file, idx) => ({
+      id: `doc-${category}-${idx}`,
+      fileName: file.filename,
+      status:
+        file.status === "completed"
+          ? ("approved" as const)
+          : ("pending_review" as const),
+      approver:
+        file.status === "completed"
+          ? {
+              initials: "SC",
+              name: "System Completed",
+            }
+          : undefined,
+    }));
 
     // Calculate gaps (key findings that are warnings/alerts)
     const gapsCount = keyFindingsItems.filter(
@@ -674,7 +684,7 @@ function buildCategoryData(
       icon: categoryConfig[category]?.icon,
       iconBgColor: categoryConfig[category]?.iconBgColor || "bg-gray-100",
       iconColor: categoryConfig[category]?.iconColor || "text-gray-600",
-      documentCount: documents.length || keyParams.length || 1,
+      documentCount: documents.length,
       gapsCount,
       commentsCount: Math.min(keyFindingsItems.length, 5),
       documents,
@@ -776,15 +786,18 @@ export default function AssetHub() {
     );
   }
 
-  // Build category data from all sources
+  // Build category data from all sources - only for categories with tagged files
   const categoryData = buildCategoryData(
     assets,
     clinicalHighlights,
     strategicHighlights,
     risks,
     keyFindings,
-    project.files?.map((f) => ({ filename: f.filename, status: f.status })) ||
-      []
+    project.files?.map((f) => ({
+      filename: f.filename,
+      status: f.status,
+      categories: f.categories,
+    })) || []
   );
 
   const totalAssets =
@@ -793,8 +806,8 @@ export default function AssetHub() {
     strategicHighlights.length +
     risks.length;
 
-  const hasNoData =
-    totalAssets === 0 && (!project.files || project.files.length === 0);
+  // Only show empty state if no files at all
+  const hasNoData = !project.files || project.files.length === 0;
 
   return (
     <AppLayout projectName={project.name}>
@@ -852,8 +865,8 @@ export default function AssetHub() {
                   No assets yet
                 </h2>
                 <p className="text-gray-500 mb-6 max-w-md">
-                  Upload documents to start building your asset hub. Documents
-                  will be analyzed and organized by category automatically.
+                  Upload documents to start building your asset hub. Tag documents
+                  with categories to see them organized here.
                 </p>
                 <Button
                   className="gap-2 bg-blue-600 hover:bg-blue-700 text-white"

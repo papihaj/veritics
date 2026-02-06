@@ -223,16 +223,14 @@ function FileTableRow({
 
       {/* Tags */}
       <td className="py-3 px-3">
-        {currentStatus === "completed" ? (
+        {currentStatus === "failed" ? (
+          <span className="text-xs text-gray-400">—</span>
+        ) : (
           <InlineTagSelector
             currentTags={categories}
             onUpdate={handleUpdateCategories}
             isUpdating={isUpdatingCategories}
           />
-        ) : currentStatus === "processing" || currentStatus === "pending" ? (
-          <span className="text-xs text-gray-400 italic">Classifying...</span>
-        ) : (
-          <span className="text-xs text-gray-400">—</span>
         )}
       </td>
 
