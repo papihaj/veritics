@@ -48,7 +48,7 @@ class OllamaClient(BaseLLMClient):
             payload["system"] = system_prompt
 
         try:
-            response = requests.post(url, json=payload, timeout=120)
+            response = requests.post(url, json=payload, timeout=None)  # No timeout
             response.raise_for_status()
             result = response.json()
             return result.get("response", "")
@@ -74,7 +74,7 @@ class OllamaClient(BaseLLMClient):
             payload["system"] = system_prompt
 
         try:
-            response = requests.post(url, json=payload, timeout=120)
+            response = requests.post(url, json=payload, timeout=None)  # No timeout
             response.raise_for_status()
             result = response.json()
             response_text = result.get("response", "{}")

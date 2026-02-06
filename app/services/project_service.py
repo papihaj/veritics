@@ -11,7 +11,8 @@ from app.services.s3_service import delete_file as s3_delete
 logger = logging.getLogger(__name__)
 
 # Maximum time a file can be in "pending" or "processing" before considered stale
-MAX_PROCESSING_TIME_MINUTES = 10
+# Set to None to disable stale file detection
+MAX_PROCESSING_TIME_MINUTES = None
 
 
 def _get_molecule_phases_batch(db: Session, project_ids: list[int]) -> dict[int, str | None]:
@@ -231,7 +232,8 @@ def get_file_status(db: Session, project_id: int, file_id: int):
         return None
 
     # Check for stale processing files and mark them as failed
-    if project_file.status in ("pending", "processing"):
+    # Only check if MAX_PROCESSING_TIME_MINUTES is set (not None)
+    if MAX_PROCESSING_TIME_MINUTES and project_file.status in ("pending", "processing"):
         stale_threshold = datetime.utcnow() - timedelta(minutes=MAX_PROCESSING_TIME_MINUTES)
         if project_file.uploaded_at < stale_threshold:
             logger.warning(
