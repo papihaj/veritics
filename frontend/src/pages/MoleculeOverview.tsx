@@ -21,6 +21,7 @@ import {
 import {
   useProject,
   useMoleculeData,
+  useKeyFindings,
   useClinicalHighlights,
   useStrategicHighlights,
   useRisks,
@@ -365,6 +366,55 @@ function RisksSection({ projectId }: { projectId: number }) {
   );
 }
 
+function KeyFindingsSummarySection({ projectId }: { projectId: number }) {
+  const { keyFindings, isLoading } = useKeyFindings(projectId);
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center py-8">
+        <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (keyFindings.length === 0) {
+    return (
+      <div className="text-center py-8 text-muted-foreground">
+        <FileText className="w-12 h-12 mx-auto mb-3 opacity-30" />
+        <p>No key findings yet.</p>
+        <p className="text-sm">Upload documents to extract key findings.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3 max-h-[500px] overflow-y-auto">
+      {keyFindings.map((finding) => (
+        <div
+          key={finding.id}
+          className="p-4 rounded-lg bg-emerald-500/5 border border-emerald-500/20"
+        >
+          <div className="flex items-start gap-3">
+            <CheckCircle className="w-5 h-5 text-emerald-500 mt-0.5 flex-shrink-0" />
+            <div className="flex-1">
+              {finding.section_heading && (
+                <p className="text-xs font-medium text-emerald-600 mb-1">
+                  {finding.section_heading}
+                </p>
+              )}
+              <p className="text-sm whitespace-pre-wrap">{finding.content}</p>
+              <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
+                {finding.source && <span>{finding.source}</span>}
+                {finding.page && <span>Page {finding.page}</span>}
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function MoleculeOverview() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
@@ -372,6 +422,7 @@ export default function MoleculeOverview() {
 
   const { project, isLoading: projectLoading } = useProject(numericProjectId);
   const { moleculeData, isLoading: moleculeLoading } = useMoleculeData(numericProjectId);
+  const { keyFindings } = useKeyFindings(numericProjectId);
   const { clinicalHighlights } = useClinicalHighlights(numericProjectId);
   const { strategicHighlights } = useStrategicHighlights(numericProjectId);
   const { risks } = useRisks(numericProjectId);
@@ -404,6 +455,7 @@ export default function MoleculeOverview() {
   // Check if we have any data at all
   const hasAnyData =
     moleculeData ||
+    keyFindings.length > 0 ||
     clinicalHighlights.length > 0 ||
     strategicHighlights.length > 0 ||
     risks.length > 0;
@@ -464,6 +516,18 @@ export default function MoleculeOverview() {
                   <h2 className="text-xl font-semibold">Molecule Information</h2>
                 </div>
                 <MoleculeInfoSection projectId={numericProjectId} />
+              </GlassCard>
+
+              {/* Key Findings Summary */}
+              <GlassCard>
+                <div className="flex items-center gap-2 mb-6">
+                  <CheckCircle className="w-5 h-5 text-emerald-500" />
+                  <h2 className="text-xl font-semibold">Key Findings</h2>
+                  <span className="text-sm text-muted-foreground">
+                    ({keyFindings.length})
+                  </span>
+                </div>
+                <KeyFindingsSummarySection projectId={numericProjectId} />
               </GlassCard>
 
               {/* Clinical & Strategic Grid */}

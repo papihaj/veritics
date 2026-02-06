@@ -468,6 +468,9 @@ class DocumentProcessor:
                 mapped = tag_to_category.get(tag)
                 if mapped and mapped in extraction_categories:
                     normalized.append(mapped)
+            # Always extract molecule data regardless of file category tags
+            if "molecule" not in normalized:
+                normalized.append("molecule")
             categories_to_extract = sorted(set(normalized))
 
         if not categories_to_extract:
@@ -690,25 +693,32 @@ class DocumentProcessor:
         llm = self._get_llm_client()
 
         try:
-            # Clear existing key_finding insights to avoid duplicates on re-processing
-            deleted = (
+            # Clear existing key_finding insights for this source file only
+            existing = (
                 db.query(ProjectInsight)
                 .filter(
                     ProjectInsight.project_id == project_id,
                     ProjectInsight.category == "key_finding",
                 )
-                .delete()
+                .all()
             )
+            deleted = 0
+            for ins in existing:
+                if (ins.extra_data or {}).get("source") == source_filename:
+                    db.delete(ins)
+                    deleted += 1
             if deleted > 0:
                 logger.info(f"Cleared {deleted} existing key_finding insights for project {project_id}")
             db.commit()
 
-            # Get key finding chunks
+            # Get key finding chunks for this source file only
             chunks = (
                 db.query(Chunk)
+                .join(Document, Chunk.document_id == Document.id)
                 .filter(
                     Chunk.project_id == project_id,
                     Chunk.is_key_finding == True,  # noqa: E712
+                    Document.filename == source_filename,
                 )
                 .order_by(Chunk.chunk_index)
                 .limit(30)  # Limit to top 30 key findings

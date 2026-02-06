@@ -206,6 +206,9 @@ Return JSON in this exact format:
 }}
 
 IMPORTANT INSTRUCTIONS:
+- Each summary MUST be fully self-contained and understandable on its own.
+- Do NOT reference other findings by number (e.g. "Similar to finding #3" or "See above"). Every summary must stand alone.
+- Be specific: instead of saying "unknown risk assessments in these areas", name the exact areas (e.g. "API, drug product, process, and facilities").
 - Do NOT repeat the full text. Summarize only the key point.
 - Keep each summary to 1-2 sentences, max 60 words.
 - Preserve critical numbers, dates, and statistical results.
