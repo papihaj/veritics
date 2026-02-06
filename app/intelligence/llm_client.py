@@ -214,6 +214,36 @@ IMPORTANT INSTRUCTIONS:
 - If the finding is unclear, say so briefly and set confidence to low."""
 
 
+DOCUMENT_CLASSIFICATION_PROMPT = """You are a pharmaceutical document analyst. Based on the document filename and content excerpts, classify this document into one or more categories.
+
+DOCUMENT FILENAME: {filename}
+
+CONTENT EXCERPTS (first ~2000 chars):
+{content_preview}
+
+Available categories:
+- Clinical: Clinical trial protocols, results, safety data, patient outcomes, efficacy studies
+- Regulatory: FDA/EMA submissions, regulatory filings, approval documents, IND/NDA applications
+- Manufacturing: CMC documents, formulation, production processes, quality control, stability data
+- IP: Patents, intellectual property, licensing agreements, exclusivity documentation
+- Commercial: Market analysis, competitive landscape, pricing, commercialization plans
+- Other: Documents that don't clearly fit the above categories
+
+Return JSON in this exact format:
+{{
+    "categories": ["Category1", "Category2"],
+    "primary_category": "The most relevant category",
+    "confidence": "high/medium/low",
+    "reasoning": "Brief explanation of why these categories were chosen"
+}}
+
+IMPORTANT:
+- Choose 1-3 most relevant categories
+- If the document clearly fits one category, return only that one
+- Base classification on actual content, not just the filename
+- If unsure, use "Other" with low confidence"""
+
+
 CLINICAL_EXTRACTION_PROMPT = """You are a clinical trials expert. Based on the following document excerpts, extract clinical trial information and highlights.
 
 DOCUMENT EXCERPTS:

@@ -128,6 +128,7 @@ def get_project_with_files(db: Session, project_id: int, user_id: str):
                 "error_message": f.error_message,
                 "uploaded_at": f.uploaded_at,
                 "processed_at": f.processed_at,
+                "categories": f.categories or [],
             }
             for f in files
         ],
@@ -234,6 +235,7 @@ def get_file_status(db: Session, project_id: int, file_id: int):
         "uploaded_at": project_file.uploaded_at,
         "processed_at": project_file.processed_at,
         "chunk_count": chunk_count,
+        "categories": project_file.categories or [],
     }
 
 

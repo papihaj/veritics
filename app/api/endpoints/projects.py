@@ -171,6 +171,54 @@ async def delete_project_file(
         raise HTTPException(status_code=500, detail=f"Failed to delete file: {str(e)}")
 
 
+@router.patch("/projects/{project_id}/files/{file_id}/categories")
+async def update_file_categories(
+    project_id: int,
+    file_id: int,
+    categories: list[str],
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Update the category tags for a project file."""
+    from app.db.schema import ProjectFile
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.id == file_id,
+                ProjectFile.project_id == project_id,
+            )
+            .first()
+        )
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        # Validate categories
+        valid_categories = {"Clinical", "Regulatory", "Manufacturing", "IP", "Commercial", "Other"}
+        categories = [c for c in categories if c in valid_categories]
+
+        if not categories:
+            categories = ["Other"]
+
+        project_file.categories = categories
+        db.commit()
+
+        return {
+            "file_id": file_id,
+            "categories": categories,
+            "message": "Categories updated successfully",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update categories: {str(e)}")
+
+
 @router.get("/projects/{project_id}/files/{file_id}/signed-url")
 async def get_file_signed_url(
     project_id: int,

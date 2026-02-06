@@ -26,6 +26,7 @@ from app.intelligence.grounding import (
 from app.intelligence.llm_client import (
     CLINICAL_EXTRACTION_PROMPT,
     COMMERCIAL_EXTRACTION_PROMPT,
+    DOCUMENT_CLASSIFICATION_PROMPT,
     IP_EXTRACTION_PROMPT,
     KEY_FINDINGS_SUMMARY_PROMPT,
     MANUFACTURING_EXTRACTION_PROMPT,
@@ -184,6 +185,64 @@ class DocumentProcessor:
         """Chunk the structured document."""
         chunker = DocumentChunker(chunk_size=500, chunk_overlap=50)
         return chunker.chunk_document(structured_doc)
+
+    def classify_document(self, filename: str, structured_doc: dict[str, Any]) -> list[str]:
+        """
+        Classify a document into categories using LLM.
+
+        Args:
+            filename: The document filename
+            structured_doc: Parsed document structure
+
+        Returns:
+            List of category strings (e.g., ["Clinical", "Regulatory"])
+        """
+        llm = self._get_llm_client()
+
+        # Build content preview from first few sections
+        content_parts = []
+        for section in structured_doc.get("sections", [])[:5]:
+            if section.get("heading"):
+                content_parts.append(f"## {section['heading']}")
+            for block in section.get("content_blocks", [])[:3]:
+                if block.get("text"):
+                    content_parts.append(block["text"][:500])
+
+        content_preview = "\n".join(content_parts)[:2000]
+
+        if not content_preview:
+            # Fallback: try to classify by filename alone
+            content_preview = "(No content preview available)"
+
+        try:
+            prompt = DOCUMENT_CLASSIFICATION_PROMPT.format(
+                filename=filename,
+                content_preview=content_preview,
+            )
+            result = llm.generate_json(
+                prompt,
+                system_prompt="You are a pharmaceutical document classification expert.",
+            )
+
+            categories = result.get("categories", [])
+            if not categories:
+                primary = result.get("primary_category")
+                if primary:
+                    categories = [primary]
+
+            # Validate categories
+            valid_categories = {"Clinical", "Regulatory", "Manufacturing", "IP", "Commercial", "Other"}
+            categories = [c for c in categories if c in valid_categories]
+
+            if not categories:
+                categories = ["Other"]
+
+            logger.info(f"Document '{filename}' classified as: {categories}")
+            return categories
+
+        except Exception as e:
+            logger.warning(f"Document classification failed: {e}")
+            return ["Other"]
 
     def vectorize_and_store(
         self, chunked_data: dict[str, Any], project_id: int, document_id: int, source: str
@@ -747,6 +806,19 @@ class DocumentProcessor:
                         db, project_file_id, "failed", f"Parsing failed: {str(e)}"
                     )
                     return {"success": False, "error": f"Document parsing failed: {str(e)}"}
+
+                # Step 2.5: Classify document into categories
+                categories = []
+                try:
+                    categories = self.classify_document(project_file.filename, structured_doc)
+                    project_file.categories = categories
+                    db.commit()
+                    logger.info(f"Document classified as: {categories}")
+                except Exception as e:
+                    logger.warning(f"Document classification failed (non-fatal): {e}")
+                    categories = ["Other"]
+                    project_file.categories = categories
+                    db.commit()
 
                 # Step 3: Chunk the document
                 try:
