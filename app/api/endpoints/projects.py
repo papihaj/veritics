@@ -1,14 +1,14 @@
 import json
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user, get_db
-from app.extraction.pipeline import process_document_async
-from app.schemas import AskQuestionRequest, ProjectCreate, ProjectUpdate
-from app.services import project_service, rag_service
+from app.extraction.pipeline import process_document_async, process_insights_async
+from app.schemas import AskQuestionRequest, CommentCreate, ProjectCreate, ProjectUpdate
+from app.services import comment_service, project_service, rag_service
 from app.services.s3_service import upload_file as s3_upload
 
 router = APIRouter()
@@ -193,6 +193,59 @@ async def delete_project_file(
         raise HTTPException(status_code=500, detail=f"Failed to delete file: {str(e)}")
 
 
+@router.patch("/projects/{project_id}/files/{file_id}/categories")
+async def update_file_categories(
+    project_id: int,
+    file_id: int,
+    background_tasks: BackgroundTasks,
+    categories: list[str] = Body(...),
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Update the category tags for a project file."""
+    from app.db.schema import ProjectFile
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.id == file_id,
+                ProjectFile.project_id == project_id,
+            )
+            .first()
+        )
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        # Validate categories
+        valid_categories = {"Clinical", "Regulatory", "Manufacturing", "IP", "Commercial", "Other"}
+        categories = [c for c in categories if c in valid_categories]
+
+        project_file.categories = categories
+        db.commit()
+
+        if categories and project_file.status == "completed" and project_file.document_id:
+            background_tasks.add_task(
+                process_insights_async,
+                project_file_id=project_file.id,
+                project_id=project_id,
+            )
+
+        return {
+            "file_id": file_id,
+            "categories": categories,
+            "message": "Categories updated successfully",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update categories: {str(e)}")
+
+
 @router.get("/projects/{project_id}/files/{file_id}/signed-url")
 async def get_file_signed_url(
     project_id: int,
@@ -294,8 +347,8 @@ async def get_key_findings(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        findings = await run_in_threadpool(rag_service.get_key_findings, db, project_id)
-        return {"key_findings": findings}
+        key_findings, status = await run_in_threadpool(rag_service.get_key_findings, db, project_id)
+        return {"status": status, "key_findings": key_findings}
     except HTTPException:
         raise
     except Exception as e:
@@ -312,8 +365,8 @@ async def get_risks(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        risks = await run_in_threadpool(rag_service.get_risks, db, project_id)
-        return {"risks": risks}
+        risks, status = await run_in_threadpool(rag_service.get_risks, db, project_id)
+        return {"status": status, "risks": risks}
     except HTTPException:
         raise
     except Exception as e:
@@ -330,8 +383,8 @@ async def get_molecule_data(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        molecule = await run_in_threadpool(rag_service.get_molecule_data, db, project_id)
-        return {"molecule": molecule}
+        molecule, status = await run_in_threadpool(rag_service.get_molecule_data, db, project_id)
+        return {"status": status, "molecule": molecule}
     except HTTPException:
         raise
     except Exception as e:
@@ -348,10 +401,10 @@ async def get_clinical_highlights(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        highlights = await run_in_threadpool(
+        highlights, status = await run_in_threadpool(
             rag_service.get_clinical_highlights, db, project_id
         )
-        return {"clinical_highlights": highlights}
+        return {"status": status, "clinical_highlights": highlights}
     except HTTPException:
         raise
     except Exception as e:
@@ -370,10 +423,10 @@ async def get_strategic_highlights(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        highlights = await run_in_threadpool(
+        highlights, status = await run_in_threadpool(
             rag_service.get_strategic_highlights, db, project_id
         )
-        return {"strategic_highlights": highlights}
+        return {"status": status, "strategic_highlights": highlights}
     except HTTPException:
         raise
     except Exception as e:
@@ -392,12 +445,106 @@ async def get_asset_sections(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        assets = await run_in_threadpool(rag_service.get_asset_sections, db, project_id)
-        return {"assets": assets}
+        assets, status = await run_in_threadpool(rag_service.get_asset_sections, db, project_id)
+        return {"status": status, "assets": assets}
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch assets: {str(e)}")
+
+
+# ── Comments ───────────────────────────────────────────────────────────────
+
+
+@router.post("/projects/{project_id}/comments")
+async def create_comment(
+    project_id: int,
+    payload: CommentCreate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Create a comment on a project category or document."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        comment = comment_service.create_comment(
+            db,
+            project_id=project_id,
+            user_id=user.id,
+            user_email=getattr(user, "email", user.id),
+            content=payload.content,
+            category=payload.category,
+            file_id=payload.file_id,
+            parent_id=payload.parent_id,
+        )
+        return comment
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create comment: {str(e)}")
+
+
+@router.get("/projects/{project_id}/comments")
+async def get_comments(
+    project_id: int,
+    category: str | None = None,
+    file_id: int | None = None,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """List comments for a project, optionally filtered by category or file."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        comments = comment_service.get_comments(db, project_id, category=category, file_id=file_id)
+        return {"comments": comments}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch comments: {str(e)}")
+
+
+@router.delete("/projects/{project_id}/comments/{comment_id}")
+async def delete_comment(
+    project_id: int,
+    comment_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Delete own comment."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        deleted = comment_service.delete_comment(db, comment_id, user.id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Comment not found or not yours")
+        return {"message": "Comment deleted", "comment_id": comment_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete comment: {str(e)}")
+
+
+@router.get("/projects/{project_id}/comments/counts")
+async def get_comment_counts(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Get comment counts by category for badge display."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        counts = comment_service.get_comment_counts(db, project_id)
+        return {"counts": counts}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch comment counts: {str(e)}")
 
 
 # ── Stub / TODO endpoints ──────────────────────────────────────────────────
