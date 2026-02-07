@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.db.schema import Chunk, Document, Project, ProjectFile, ProjectInsight
+from app.db.schema import Chunk, Comment, Document, Project, ProjectFile, ProjectInsight
 from app.models.chroma_client import get_chroma_client
 from app.services.s3_service import delete_file as s3_delete
 
@@ -289,6 +289,9 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
     except Exception as e:
         logger.warning(f"Failed to delete from S3: {e}")
 
+    # Delete comments referencing this file (FK on project_files.id)
+    db.query(Comment).filter(Comment.file_id == file_id).delete()
+
     # ChromaDB + SQLite chunks / document
     if project_file.document_id:
         try:
@@ -320,6 +323,9 @@ def delete_project(db: Session, project_id: int, user_id: str):
 
     if not project:
         return None
+
+    # Delete all comments (must go before files due to FK on project_files.id)
+    db.query(Comment).filter(Comment.project_id == project_id).delete()
 
     # Delete all project files (this handles S3, ChromaDB, chunks, documents)
     project_files = db.query(ProjectFile).filter(ProjectFile.project_id == project_id).all()

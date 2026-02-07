@@ -42,9 +42,11 @@ from app.models.chroma_client import ChromaClient
 
 # Configure logging for pipeline
 logger = logging.getLogger(__name__)
-logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-)
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
 
 # Load environment variables
 env_path = Path(__file__).parent.parent.parent / ".env"

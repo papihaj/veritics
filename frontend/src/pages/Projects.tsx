@@ -24,6 +24,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useProjects } from "@/hooks/useProjects";
+import { useToast } from "@/hooks/use-toast";
 import { Project, TeamMember } from "@/lib/api";
 
 // Helper to format relative time
@@ -289,6 +290,7 @@ function CreateProjectDialog({
 export default function Projects() {
   const navigate = useNavigate();
   const { projects, isLoading, createProject, isCreating, deleteProject, isDeleting } = useProjects();
+  const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
@@ -314,8 +316,10 @@ export default function Projects() {
         await deleteProject(projectToDelete.id);
         setDeleteDialogOpen(false);
         setProjectToDelete(null);
+        toast({ title: "Project deleted", description: `"${projectToDelete.name}" has been removed.` });
       } catch (error) {
         console.error("Failed to delete project:", error);
+        toast({ title: "Delete failed", description: "Could not delete the project. Please try again.", variant: "destructive" });
       }
     }
   };

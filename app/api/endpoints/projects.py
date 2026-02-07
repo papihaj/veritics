@@ -3,6 +3,7 @@ import json
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user, get_db
 from app.extraction.pipeline import process_document_async, process_insights_async
@@ -346,7 +347,7 @@ async def get_key_findings(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        key_findings, status = rag_service.get_key_findings(db, project_id)
+        key_findings, status = await run_in_threadpool(rag_service.get_key_findings, db, project_id)
         return {"status": status, "key_findings": key_findings}
     except HTTPException:
         raise
@@ -364,7 +365,7 @@ async def get_risks(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        risks, status = rag_service.get_risks(db, project_id)
+        risks, status = await run_in_threadpool(rag_service.get_risks, db, project_id)
         return {"status": status, "risks": risks}
     except HTTPException:
         raise
@@ -382,7 +383,7 @@ async def get_molecule_data(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        molecule, status = rag_service.get_molecule_data(db, project_id)
+        molecule, status = await run_in_threadpool(rag_service.get_molecule_data, db, project_id)
         return {"status": status, "molecule": molecule}
     except HTTPException:
         raise
@@ -400,7 +401,9 @@ async def get_clinical_highlights(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        highlights, status = rag_service.get_clinical_highlights(db, project_id)
+        highlights, status = await run_in_threadpool(
+            rag_service.get_clinical_highlights, db, project_id
+        )
         return {"status": status, "clinical_highlights": highlights}
     except HTTPException:
         raise
@@ -420,7 +423,9 @@ async def get_strategic_highlights(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        highlights, status = rag_service.get_strategic_highlights(db, project_id)
+        highlights, status = await run_in_threadpool(
+            rag_service.get_strategic_highlights, db, project_id
+        )
         return {"status": status, "strategic_highlights": highlights}
     except HTTPException:
         raise
@@ -440,7 +445,7 @@ async def get_asset_sections(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
-        assets, status = rag_service.get_asset_sections(db, project_id)
+        assets, status = await run_in_threadpool(rag_service.get_asset_sections, db, project_id)
         return {"status": status, "assets": assets}
     except HTTPException:
         raise
@@ -600,11 +605,12 @@ async def ask_question(
     if section.lower() == "all sections":
         section = ""
 
-    answer, citations = rag_service.answer_question(
+    answer, citations = await run_in_threadpool(
+        rag_service.answer_question,
         db,
-        project_id=project_id,
-        question=question,
-        section=section,
+        project_id,
+        question,
+        section,
     )
 
     def event_stream():

@@ -55,6 +55,54 @@ CHATBOT_SECTION_KEYWORDS = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Shared helper
+# ---------------------------------------------------------------------------
+def _search_chunks(
+    project_id: int,
+    queries: list[str],
+    chroma_client,
+    vectorizer,
+    n_results: int = 12,
+) -> list[dict[str, Any]]:
+    """Run semantic search for the project and return deduplicated chunks."""
+    seen_ids: set[str] = set()
+    all_chunks: list[dict[str, Any]] = []
+
+    # Batch-embed all queries at once instead of one-by-one
+    try:
+        query_embeddings = vectorizer.embed_batch(
+            queries, batch_size=len(queries), show_progress=False
+        )
+    except Exception:
+        return []
+
+    for query_embedding in query_embeddings:
+        try:
+            results = chroma_client.search(
+                query_embedding=query_embedding,
+                n_results=n_results,
+                where={"project_id": str(project_id)},
+            )
+            if not results.get("ids") or not results["ids"][0]:
+                continue
+            for i in range(len(results["ids"][0])):
+                chunk_id = results["ids"][0][i]
+                if chunk_id not in seen_ids:
+                    seen_ids.add(chunk_id)
+                    all_chunks.append({
+                        "id": chunk_id,
+                        "content": results["documents"][0][i],
+                        "metadata": results["metadatas"][0][i] or {},
+                        "distance": results["distances"][0][i],
+                    })
+        except Exception:
+            continue
+
+    all_chunks.sort(key=lambda x: x["distance"])
+    return all_chunks
+
+
 def _filter_stored_insights(insights: list[ProjectInsight]) -> list[ProjectInsight]:
     """
     Filter stored insights. Since insights are already grounded during extraction
@@ -193,44 +241,6 @@ def _build_citations(chunks: list[dict[str, Any]], limit: int = 5) -> list[dict[
             break
 
     return citations
-
-
-def _search_chunks(
-    project_id: int,
-    queries: list[str],
-    chroma_client,
-    vectorizer,
-    n_results: int = 12,
-) -> list[dict[str, Any]]:
-    """Run semantic search for the project and return deduplicated chunks."""
-    seen_ids: set[str] = set()
-    all_chunks: list[dict[str, Any]] = []
-
-    for query in queries:
-        try:
-            results = chroma_client.search_by_text(
-                query_text=query,
-                vectorizer=vectorizer,
-                n_results=n_results,
-                where={"project_id": str(project_id)},
-            )
-            if not results.get("ids") or not results["ids"][0]:
-                continue
-            for i in range(len(results["ids"][0])):
-                chunk_id = results["ids"][0][i]
-                if chunk_id not in seen_ids:
-                    seen_ids.add(chunk_id)
-                    all_chunks.append({
-                        "id": chunk_id,
-                        "content": results["documents"][0][i],
-                        "metadata": results["metadatas"][0][i] or {},
-                        "distance": results["distances"][0][i],
-                    })
-        except Exception:
-            continue
-
-    all_chunks.sort(key=lambda x: x["distance"])
-    return all_chunks
 
 
 # ---------------------------------------------------------------------------
