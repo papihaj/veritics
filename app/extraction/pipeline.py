@@ -6,6 +6,7 @@ Orchestrates: S3 download -> Docling parsing -> Chunking -> Vectorization -> Sto
 import logging
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,9 @@ from app.intelligence.grounding import (
 from app.intelligence.llm_client import (
     CLINICAL_EXTRACTION_PROMPT,
     COMMERCIAL_EXTRACTION_PROMPT,
+    DOCUMENT_CLASSIFICATION_PROMPT,
     IP_EXTRACTION_PROMPT,
+    KEY_FINDINGS_SUMMARY_PROMPT,
     MANUFACTURING_EXTRACTION_PROMPT,
     MOLECULE_EXTRACTION_PROMPT,
     REGULATORY_EXTRACTION_PROMPT,
@@ -184,6 +187,64 @@ class DocumentProcessor:
         chunker = DocumentChunker(chunk_size=500, chunk_overlap=50)
         return chunker.chunk_document(structured_doc)
 
+    def classify_document(self, filename: str, structured_doc: dict[str, Any]) -> list[str]:
+        """
+        Classify a document into categories using LLM.
+
+        Args:
+            filename: The document filename
+            structured_doc: Parsed document structure
+
+        Returns:
+            List of category strings (e.g., ["Clinical", "Regulatory"])
+        """
+        llm = self._get_llm_client()
+
+        # Build content preview from first few sections
+        content_parts = []
+        for section in structured_doc.get("sections", [])[:5]:
+            if section.get("heading"):
+                content_parts.append(f"## {section['heading']}")
+            for block in section.get("content_blocks", [])[:3]:
+                if block.get("text"):
+                    content_parts.append(block["text"][:500])
+
+        content_preview = "\n".join(content_parts)[:2000]
+
+        if not content_preview:
+            # Fallback: try to classify by filename alone
+            content_preview = "(No content preview available)"
+
+        try:
+            prompt = DOCUMENT_CLASSIFICATION_PROMPT.format(
+                filename=filename,
+                content_preview=content_preview,
+            )
+            result = llm.generate_json(
+                prompt,
+                system_prompt="You are a pharmaceutical document classification expert.",
+            )
+
+            categories = result.get("categories", [])
+            if not categories:
+                primary = result.get("primary_category")
+                if primary:
+                    categories = [primary]
+
+            # Validate categories
+            valid_categories = {"Clinical", "Regulatory", "Manufacturing", "IP", "Commercial", "Other"}
+            categories = [c for c in categories if c in valid_categories]
+
+            if not categories:
+                categories = ["Other"]
+
+            logger.info(f"Document '{filename}' classified as: {categories}")
+            return categories
+
+        except Exception as e:
+            logger.warning(f"Document classification failed: {e}")
+            return ["Other"]
+
     def vectorize_and_store(
         self, chunked_data: dict[str, Any], project_id: int, document_id: int, source: str
     ) -> int:
@@ -284,30 +345,17 @@ class DocumentProcessor:
         finally:
             db.close()
 
-    def extract_insights(self, project_id: int, source_filename: str) -> dict[str, int]:
+    def extract_insights(
+        self, project_id: int, source_filename: str, categories: list[str] | None = None
+    ) -> dict[str, int]:
         """
-        Run LLM extraction for all categories and store insights in database.
+        Run LLM extraction for selected categories and store insights in database.
         This is called after document processing to extract structured insights.
 
         Returns:
             Dictionary with count of insights extracted per category
         """
-        vectorizer = self._get_vectorizer()
-        chroma_client = self._get_chroma_client()
-        llm = self._get_llm_client()
         db = SessionLocal()
-
-        # Clear existing insights for this project to avoid duplicates on re-processing
-        try:
-            deleted_count = (
-                db.query(ProjectInsight).filter(ProjectInsight.project_id == project_id).delete()
-            )
-            db.commit()
-            if deleted_count > 0:
-                logger.info(f"Cleared {deleted_count} existing insights for project {project_id}")
-        except Exception as e:
-            logger.warning(f"Failed to clear existing insights: {e}")
-            db.rollback()
 
         # Define extraction categories with their queries and prompts
         extraction_categories = {
@@ -401,168 +449,224 @@ class DocumentProcessor:
             },
         }
 
-        insights_count = {}
+        tag_to_category = {
+            "Clinical": "clinical",
+            "Regulatory": "regulatory",
+            "Manufacturing": "manufacturing",
+            "IP": "ip",
+            "Commercial": "commercial",
+            "Strategic": "strategic",
+            "Risk": "risk",
+            "Molecule": "molecule",
+        }
+
+        if categories is None:
+            categories_to_extract = list(extraction_categories.keys())
+        else:
+            normalized = []
+            for tag in categories:
+                mapped = tag_to_category.get(tag)
+                if mapped and mapped in extraction_categories:
+                    normalized.append(mapped)
+            # Always extract molecule data regardless of file category tags
+            if "molecule" not in normalized:
+                normalized.append("molecule")
+            categories_to_extract = sorted(set(normalized))
+
+        if not categories_to_extract:
+            return {}
+
+        insights_count = dict.fromkeys(categories_to_extract, 0)
+
+        def _run_category(category: str, config: dict[str, Any]) -> list[dict[str, Any]]:
+            vectorizer = Vectorizer()
+            chroma_client = ChromaClient()
+            llm = get_llm_client()
+
+            relevant_chunks: list[dict[str, Any]] = []
+            seen_ids = set()
+
+            for query in config["queries"]:
+                try:
+                    results = chroma_client.search_by_text(
+                        query_text=query,
+                        vectorizer=vectorizer,
+                        n_results=5,
+                        where={"project_id": str(project_id)},
+                    )
+                    if results["ids"] and len(results["ids"]) > 0:
+                        for i in range(len(results["ids"][0])):
+                            chunk_id = results["ids"][0][i]
+                            if chunk_id not in seen_ids:
+                                seen_ids.add(chunk_id)
+                                relevant_chunks.append(
+                                    {
+                                        "id": chunk_id,
+                                        "content": results["documents"][0][i],
+                                        "metadata": results["metadatas"][0][i],
+                                        "distance": results["distances"][0][i],
+                                    }
+                                )
+                except Exception as e:
+                    logger.warning(f"Search error for {category}: {e}")
+                    continue
+
+            if not relevant_chunks:
+                return []
+
+            relevant_chunks.sort(key=lambda x: x["distance"])
+            top_chunks = relevant_chunks[:15]
+            context = build_context_from_chunks(top_chunks)
+
+            prompt = config["prompt"].format(context=context)
+            extracted_data = llm.generate_json(prompt, system_prompt=config["system_prompt"])
+
+            if category == "molecule":
+                chunk_lookup = build_chunk_lookup(top_chunks)
+                source_chunk_ids = extracted_data.get("source_chunk_ids") or []
+                if isinstance(source_chunk_ids, str):
+                    source_chunk_ids = [source_chunk_ids]
+                evidence_quotes = extracted_data.get("evidence_quotes") or []
+                if isinstance(evidence_quotes, str):
+                    evidence_quotes = [evidence_quotes]
+                if not source_chunk_ids:
+                    source_chunk_ids = [c["id"] for c in top_chunks if c.get("id")]
+
+                valid_molecule = (
+                    bool(extracted_data)
+                    and extracted_data.get("name")
+                    and source_chunk_ids
+                    and all(cid in chunk_lookup for cid in source_chunk_ids)
+                )
+                if not valid_molecule:
+                    return []
+
+                return [
+                    {
+                        "category": "molecule",
+                        "insight_type": "info",
+                        "title": extracted_data.get("name", "Drug Information"),
+                        "content": (
+                            "Mechanism: "
+                            f"{extracted_data.get('mechanism_of_action', 'Not specified')}. "
+                            "Target: "
+                            f"{extracted_data.get('target', 'Not specified')}. "
+                            "Indication: "
+                            f"{extracted_data.get('indication', 'Not specified')}."
+                        ),
+                        "importance": "high",
+                        "extra_data": {
+                            "name": extracted_data.get("name"),
+                            "mechanism": extracted_data.get("mechanism_of_action"),
+                            "target": extracted_data.get("target"),
+                            "indication": extracted_data.get("indication"),
+                            "phase": extracted_data.get("phase"),
+                            "chemical_class": extracted_data.get("chemical_class"),
+                            "route_of_administration": extracted_data.get(
+                                "route_of_administration"
+                            ),
+                            "key_findings": extracted_data.get("key_findings", []),
+                            "evidence_quotes": evidence_quotes,
+                            "source_chunk_ids": source_chunk_ids,
+                            "source": source_filename,
+                        },
+                    }
+                ]
+
+            items = extracted_data.get(config["result_key"], [])
+            require_credible = category in ("commercial", "strategic")
+            items = filter_grounded_items(
+                items,
+                top_chunks,
+                require_credible_sources=require_credible,
+                credible_sources=CREDIBLE_SOURCES,
+                allow_unverified_sources=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
+            )
+
+            insights: list[dict[str, Any]] = []
+            for item in items[:10]:
+                content = item.get("content", item.get("description", ""))
+                if not content:
+                    continue
+
+                title = item.get("title", item.get("category", f"{category.title()} Finding"))
+
+                insights.append(
+                    {
+                        "category": category,
+                        "insight_type": config["insight_type"],
+                        "title": title[:500] if title else None,
+                        "content": content,
+                        "importance": item.get("importance", item.get("severity", "medium")).lower(),
+                        "extra_data": {
+                            "source": source_filename,
+                            "trial_phase": item.get("trial_phase"),
+                            "endpoint": item.get("endpoint_type"),
+                            "result": item.get("result"),
+                            "statistical_significance": item.get("statistical_significance"),
+                            "patient_population": item.get("patient_population"),
+                            "evidence": item.get("evidence"),
+                            "mitigation": item.get("mitigation"),
+                            "actionable_insight": item.get("actionable_insight"),
+                            "tags": item.get("tags", []),
+                            "evidence_quotes": item.get("evidence_quotes", []),
+                            "source_chunk_ids": item.get("source_chunk_ids", []),
+                        },
+                    }
+                )
+
+            return insights
 
         try:
-            for category, config in extraction_categories.items():
-                try:
-                    # Search for relevant chunks
-                    relevant_chunks = []
-                    seen_ids = set()
+            try:
+                deleted_count = (
+                    db.query(ProjectInsight)
+                    .filter(
+                        ProjectInsight.project_id == project_id,
+                        ProjectInsight.category.in_(categories_to_extract),
+                    )
+                    .delete()
+                )
+                db.commit()
+                if deleted_count > 0:
+                    logger.info(
+                        f"Cleared {deleted_count} existing insights for project {project_id}"
+                    )
+            except Exception as e:
+                logger.warning(f"Failed to clear existing insights: {e}")
+                db.rollback()
 
-                    for query in config["queries"]:
-                        try:
-                            results = chroma_client.search_by_text(
-                                query_text=query,
-                                vectorizer=vectorizer,
-                                n_results=5,
-                                where={"project_id": str(project_id)},
-                            )
+            all_insights: list[dict[str, Any]] = []
+            max_workers = min(4, len(categories_to_extract))
 
-                            if results["ids"] and len(results["ids"]) > 0:
-                                for i in range(len(results["ids"][0])):
-                                    chunk_id = results["ids"][0][i]
-                                    if chunk_id not in seen_ids:
-                                        seen_ids.add(chunk_id)
-                                        relevant_chunks.append(
-                                            {
-                                                "id": chunk_id,
-                                                "content": results["documents"][0][i],
-                                                "metadata": results["metadatas"][0][i],
-                                                "distance": results["distances"][0][i],
-                                            }
-                                        )
-                        except Exception as e:
-                            logger.warning(f"Search error for {category}: {e}")
-                            continue
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = {
+                    executor.submit(_run_category, category, extraction_categories[category]): category
+                    for category in categories_to_extract
+                }
 
-                    if not relevant_chunks:
+                for future in as_completed(futures):
+                    category = futures[future]
+                    try:
+                        insights = future.result()
+                        if insights:
+                            insights_count[category] = len(insights)
+                            all_insights.extend(insights)
+                    except Exception as e:
+                        logger.error(f"LLM extraction error for {category}: {e}")
                         insights_count[category] = 0
-                        continue
 
-                    # Sort by relevance and take top chunks
-                    relevant_chunks.sort(key=lambda x: x["distance"])
-                    top_chunks = relevant_chunks[:15]
-
-                    # Build context
-                    context = build_context_from_chunks(top_chunks)
-
-                    # Run LLM extraction
-                    prompt = config["prompt"].format(context=context)
-                    extracted_data = llm.generate_json(
-                        prompt, system_prompt=config["system_prompt"]
-                    )
-
-                    # Handle molecule specially (single object, not array)
-                    if category == "molecule":
-                        chunk_lookup = build_chunk_lookup(top_chunks)
-                        source_chunk_ids = extracted_data.get("source_chunk_ids") or []
-                        if isinstance(source_chunk_ids, str):
-                            source_chunk_ids = [source_chunk_ids]
-                        evidence_quotes = extracted_data.get("evidence_quotes") or []
-                        if isinstance(evidence_quotes, str):
-                            evidence_quotes = [evidence_quotes]
-                        if not source_chunk_ids:
-                            source_chunk_ids = [c["id"] for c in top_chunks if c.get("id")]
-                        valid_molecule = (
-                            bool(extracted_data)
-                            and extracted_data.get("name")
-                            and source_chunk_ids
-                            and all(cid in chunk_lookup for cid in source_chunk_ids)
-                        )
-                        if valid_molecule:
-                            # Store molecule info as a single insight
-                            insight = ProjectInsight(
-                                project_id=project_id,
-                                category="molecule",
-                                insight_type="info",
-                                title=extracted_data.get("name", "Drug Information"),
-                                content=f"Mechanism: {extracted_data.get('mechanism_of_action', 'Not specified')}. "
-                                f"Target: {extracted_data.get('target', 'Not specified')}. "
-                                f"Indication: {extracted_data.get('indication', 'Not specified')}.",
-                                importance="high",
-                                extra_data={
-                                    "name": extracted_data.get("name"),
-                                    "mechanism": extracted_data.get("mechanism_of_action"),
-                                    "target": extracted_data.get("target"),
-                                    "indication": extracted_data.get("indication"),
-                                    "phase": extracted_data.get("phase"),
-                                    "chemical_class": extracted_data.get("chemical_class"),
-                                    "route_of_administration": extracted_data.get(
-                                        "route_of_administration"
-                                    ),
-                                    "key_findings": extracted_data.get("key_findings", []),
-                                    "evidence_quotes": evidence_quotes,
-                                    "source_chunk_ids": source_chunk_ids,
-                                    "source": source_filename,
-                                },
-                            )
-                            db.add(insight)
-                            insights_count[category] = 1
-                        else:
-                            insights_count[category] = 0
-                        continue
-
-                    # Get items from extracted data
-                    items = extracted_data.get(config["result_key"], [])
-                    logger.info(f"[{category}] LLM returned {len(items)} raw items")
-                    require_credible = category in ("commercial", "strategic")
-                    # Use strict quote matching only for categories that need source verification
-                    # Clinical, regulatory, manufacturing, IP, risk are from the source document
-                    strict_quotes = category in ("commercial", "strategic")
-                    items = filter_grounded_items(
-                        items,
-                        top_chunks,
-                        require_credible_sources=require_credible,
-                        credible_sources=CREDIBLE_SOURCES,
-                        allow_unverified_sources=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
-                        strict_quote_matching=strict_quotes,
-                    )
-                    logger.info(f"[{category}] After grounding filter: {len(items)} items")
-
-                    # Store each item as an insight
-                    count = 0
-                    for item in items[:10]:  # Limit to 10 per category
-                        content = item.get("content", item.get("description", ""))
-                        if not content:
-                            continue
-
-                        title = item.get(
-                            "title", item.get("category", f"{category.title()} Finding")
-                        )
-
-                        insight = ProjectInsight(
-                            project_id=project_id,
-                            category=category,
-                            insight_type=config["insight_type"],
-                            title=title[:500] if title else None,
-                            content=content,
-                            importance=item.get(
-                                "importance", item.get("severity", "medium")
-                            ).lower(),
-                            extra_data={
-                                "source": source_filename,
-                                "trial_phase": item.get("trial_phase"),
-                                "endpoint": item.get("endpoint_type"),
-                                "result": item.get("result"),
-                                "statistical_significance": item.get("statistical_significance"),
-                                "patient_population": item.get("patient_population"),
-                                "evidence": item.get("evidence"),
-                                "mitigation": item.get("mitigation"),
-                                "actionable_insight": item.get("actionable_insight"),
-                                "tags": item.get("tags", []),
-                                "evidence_quotes": item.get("evidence_quotes", []),
-                                "source_chunk_ids": item.get("source_chunk_ids", []),
-                            },
-                        )
-                        db.add(insight)
-                        count += 1
-
-                    insights_count[category] = count
-
-                except Exception as e:
-                    logger.error(f"LLM extraction error for {category}: {e}")
-                    insights_count[category] = 0
+            for item in all_insights:
+                insight = ProjectInsight(
+                    project_id=project_id,
+                    category=item["category"],
+                    insight_type=item["insight_type"],
+                    title=item.get("title"),
+                    content=item["content"],
+                    importance=item.get("importance", "medium"),
+                    extra_data=item.get("extra_data", {}),
+                )
+                db.add(insight)
 
             db.commit()
             return insights_count
@@ -571,6 +675,146 @@ class DocumentProcessor:
             logger.error(f"Error in extract_insights: {e}")
             db.rollback()
             return insights_count
+
+        finally:
+            db.close()
+
+    def extract_key_findings(self, project_id: int, source_filename: str) -> int:
+        """
+        Summarize key finding chunks using LLM and store as ProjectInsight records.
+        This pre-computes summaries so the endpoint can return them instantly.
+
+        Returns:
+            Number of key findings extracted and stored
+        """
+        import json
+
+        db = SessionLocal()
+        llm = self._get_llm_client()
+
+        try:
+            # Clear existing key_finding insights for this source file only
+            existing = (
+                db.query(ProjectInsight)
+                .filter(
+                    ProjectInsight.project_id == project_id,
+                    ProjectInsight.category == "key_finding",
+                )
+                .all()
+            )
+            deleted = 0
+            for ins in existing:
+                if (ins.extra_data or {}).get("source") == source_filename:
+                    db.delete(ins)
+                    deleted += 1
+            if deleted > 0:
+                logger.info(f"Cleared {deleted} existing key_finding insights for project {project_id}")
+            db.commit()
+
+            # Get key finding chunks for this source file only
+            chunks = (
+                db.query(Chunk)
+                .join(Document, Chunk.document_id == Document.id)
+                .filter(
+                    Chunk.project_id == project_id,
+                    Chunk.is_key_finding == True,  # noqa: E712
+                    Document.filename == source_filename,
+                )
+                .order_by(Chunk.chunk_index)
+                .limit(30)  # Limit to top 30 key findings
+                .all()
+            )
+
+            if not chunks:
+                return 0
+
+            # Prepare items for summarization
+            raw_items = []
+            for c in chunks:
+                metadata = c.chunk_metadata or {}
+                raw_items.append({
+                    "id": c.id,
+                    "content": c.content[:2000],
+                    "section_heading": metadata.get("section_heading"),
+                    "page": metadata.get("start_page"),
+                    "source": metadata.get("source"),
+                })
+
+            # Summarize in batches
+            summaries = {}
+            batch_size = 10  # Larger batches for fewer LLM calls
+
+            for i in range(0, len(raw_items), batch_size):
+                batch = raw_items[i : i + batch_size]
+                items_json = json.dumps(batch, ensure_ascii=True)
+
+                try:
+                    extracted = llm.generate_json(
+                        KEY_FINDINGS_SUMMARY_PROMPT.format(items_json=items_json),
+                        system_prompt="You are a pharma diligence analyst. Summarize findings clearly and accurately.",
+                    )
+
+                    items = extracted.get("items", [])
+                    if not items and isinstance(extracted, dict):
+                        items = extracted.get("summaries", [])
+
+                    for item in items:
+                        try:
+                            item_id = int(item.get("id"))
+                            summary = (item.get("summary") or "").strip()
+                            confidence = item.get("confidence", "medium")
+                            if summary:
+                                summaries[item_id] = {
+                                    "summary": summary,
+                                    "confidence": confidence,
+                                }
+                        except (TypeError, ValueError):
+                            continue
+                except Exception as e:
+                    logger.warning(f"LLM summarization batch failed: {e}")
+                    continue
+
+            # Store each summarized finding as a ProjectInsight
+            count = 0
+            for c in chunks:
+                summary_data = summaries.get(c.id)
+                metadata = c.chunk_metadata or {}
+
+                # Use summary if available, otherwise truncate raw content
+                if summary_data:
+                    content = summary_data["summary"]
+                    importance = "high" if summary_data["confidence"] == "high" else "medium"
+                else:
+                    content = c.content[:500]
+                    importance = "medium"
+
+                insight = ProjectInsight(
+                    project_id=project_id,
+                    category="key_finding",
+                    insight_type="finding",
+                    title=metadata.get("section_heading", "Key Finding"),
+                    content=content,
+                    importance=importance,
+                    extra_data={
+                        "source": source_filename,
+                        "page": metadata.get("start_page"),
+                        "section_heading": metadata.get("section_heading"),
+                        "chunk_id": c.id,
+                        "chunk_type": c.chunk_type,
+                        "source_excerpt": c.content[:300],
+                    },
+                )
+                db.add(insight)
+                count += 1
+
+            db.commit()
+            logger.info(f"Stored {count} key finding insights for project {project_id}")
+            return count
+
+        except Exception as e:
+            logger.error(f"Error extracting key findings: {e}")
+            db.rollback()
+            return 0
 
         finally:
             db.close()
@@ -628,6 +872,10 @@ class DocumentProcessor:
                     )
                     return {"success": False, "error": f"Document parsing failed: {str(e)}"}
 
+                # Step 2.5: User-provided categories are used for insights extraction.
+                # If none are provided yet, we skip insights until user tagging.
+                categories = project_file.categories or []
+
                 # Step 3: Chunk the document
                 logger.info("[Step 3/6] Chunking document...")
                 try:
@@ -675,18 +923,44 @@ class DocumentProcessor:
                     )
                     return {"success": False, "error": f"Vectorization failed: {str(e)}"}
 
-                # Step 6: Extract insights using LLM
+                # Step 6: Extract insights using LLM (only for user-selected categories)
                 insights_count = {}
                 try:
-                    logger.info(
-                        "[Step 6/6] Extracting insights with LLM (this may take a while)..."
-                    )
-                    insights_count = self.extract_insights(project_id, project_file.filename)
-                    logger.info(f"[Step 6/6] LLM extraction complete: {insights_count}")
+                    db.refresh(project_file)
+                    categories = project_file.categories or []
+                    if categories:
+                        logger.info(
+                            f"Starting LLM insight extraction for project {project_id} "
+                            f"with categories: {categories}"
+                        )
+                        insights_count = self.extract_insights(
+                            project_id, project_file.filename, categories=categories
+                        )
+                        logger.info(f"LLM extraction complete: {insights_count}")
+                    else:
+                        logger.info(
+                            f"Skipping LLM extraction for project {project_id}; "
+                            "no categories tagged yet."
+                        )
                 except Exception as e:
                     # Don't fail the whole pipeline if LLM extraction fails
                     logger.warning(f"[Step 6/6] LLM extraction failed (non-fatal): {e}")
                     insights_count = {"error": str(e)}
+
+                # Step 7: Extract and summarize key findings (only after tagging)
+                key_findings_count = 0
+                try:
+                    if categories:
+                        logger.info(f"Starting key findings extraction for project {project_id}...")
+                        key_findings_count = self.extract_key_findings(
+                            project_id, project_file.filename
+                        )
+                        logger.info(
+                            f"Key findings extraction complete: {key_findings_count} findings"
+                        )
+                        insights_count["key_finding"] = key_findings_count
+                except Exception as e:
+                    logger.warning(f"Key findings extraction failed (non-fatal): {e}")
 
                 # Update status to completed
                 self._update_file_status(db, project_file_id, "completed")
@@ -712,6 +986,40 @@ class DocumentProcessor:
         finally:
             db.close()
 
+    def process_insights_for_file(self, project_file_id: int, project_id: int) -> dict[str, Any]:
+        """Run insights extraction for an existing, processed file after tagging."""
+        db = SessionLocal()
+
+        try:
+            project_file = db.query(ProjectFile).filter(ProjectFile.id == project_file_id).first()
+            if not project_file:
+                return {"success": False, "error": "Project file not found"}
+
+            categories = project_file.categories or []
+            if not categories:
+                return {"success": False, "skipped": "no_categories"}
+
+            if not project_file.document_id:
+                return {"success": False, "error": "Document not processed yet"}
+
+            insights_count = self.extract_insights(
+                project_id, project_file.filename, categories=categories
+            )
+
+            key_findings_count = self.extract_key_findings(project_id, project_file.filename)
+            insights_count["key_finding"] = key_findings_count
+
+            return {
+                "success": True,
+                "document_id": project_file.document_id,
+                "insights_count": insights_count,
+            }
+        except Exception as e:
+            logger.error(f"Error in process_insights_for_file: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            db.close()
+
 
 def process_document_async(project_file_id: int, project_id: int):
     """
@@ -728,7 +1036,6 @@ def process_document_async(project_file_id: int, project_id: int):
         return result
     except Exception as e:
         logger.exception(f"Document processing failed for project_file_id={project_file_id}: {e}")
-        # Try to mark file as failed if possible
         try:
             db = SessionLocal()
             project_file = db.query(ProjectFile).filter(ProjectFile.id == project_file_id).first()
@@ -740,3 +1047,14 @@ def process_document_async(project_file_id: int, project_id: int):
         except Exception as db_error:
             logger.error(f"Failed to update file status after crash: {db_error}")
         return {"success": False, "error": str(e)}
+
+
+def process_insights_async(project_file_id: int, project_id: int):
+    """
+    Function to be called from FastAPI BackgroundTasks.
+    Runs insights extraction after user tagging.
+    """
+    processor = DocumentProcessor()
+    result = processor.process_insights_for_file(project_file_id, project_id)
+    logger.info(f"Insights processing completed: {result}")
+    return result

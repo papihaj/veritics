@@ -56,6 +56,8 @@ class ProjectFile(Base):
     error_message = Column(Text, nullable=True)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     processed_at = Column(DateTime, nullable=True)
+    # Document categories/tags for classification (e.g., ["Clinical", "Regulatory"])
+    categories = Column(JSON, nullable=True, default=list)
 
     # Relationships
     project = relationship("Project", back_populates="files")

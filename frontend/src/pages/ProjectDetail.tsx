@@ -14,55 +14,166 @@ import {
   Beaker,
   FolderOpen,
   Trash2,
+  Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useProject, useKeyFindings, useFileUpload, useFileStatus, useFileDelete } from "@/hooks/useProjects";
-import { ProjectFile } from "@/lib/api";
+import { ProjectFile, DocumentCategory, projectsApi } from "@/lib/api";
+
+// Notion-style tag colors
+const TAG_COLORS: Record<DocumentCategory, { bg: string; text: string; dot: string }> = {
+  Clinical: { bg: "bg-purple-100", text: "text-purple-800", dot: "bg-purple-500" },
+  Regulatory: { bg: "bg-blue-100", text: "text-blue-800", dot: "bg-blue-500" },
+  Manufacturing: { bg: "bg-orange-100", text: "text-orange-800", dot: "bg-orange-500" },
+  IP: { bg: "bg-cyan-100", text: "text-cyan-800", dot: "bg-cyan-500" },
+  Commercial: { bg: "bg-pink-100", text: "text-pink-800", dot: "bg-pink-500" },
+  Other: { bg: "bg-gray-100", text: "text-gray-800", dot: "bg-gray-500" },
+};
+
+const ALL_CATEGORIES: DocumentCategory[] = ["Clinical", "Regulatory", "Manufacturing", "IP", "Commercial", "Other"];
+
+// Notion-style tag component
+function NotionTag({ category, onRemove }: { category: DocumentCategory; onRemove?: () => void }) {
+  const colors = TAG_COLORS[category];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium ${colors.bg} ${colors.text}`}
+    >
+      <span className={`w-2 h-2 rounded-full ${colors.dot}`} />
+      {category}
+      {onRemove && (
+        <button
+          onClick={(e) => { e.stopPropagation(); onRemove(); }}
+          className="ml-0.5 hover:bg-black/10 rounded p-0.5 -mr-1"
+        >
+          <span className="text-xs leading-none">&times;</span>
+        </button>
+      )}
+    </span>
+  );
+}
+
+// Inline tag selector (Notion-style dropdown)
+function InlineTagSelector({
+  currentTags,
+  onUpdate,
+  isUpdating,
+}: {
+  currentTags: DocumentCategory[];
+  onUpdate: (tags: DocumentCategory[]) => void;
+  isUpdating: boolean;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+
+  const addTag = (tag: DocumentCategory) => {
+    if (!currentTags.includes(tag)) {
+      onUpdate([...currentTags, tag]);
+    }
+    setIsOpen(false);
+  };
+
+  const removeTag = (tag: DocumentCategory) => {
+    onUpdate(currentTags.filter(t => t !== tag));
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {currentTags.map((tag) => (
+        <NotionTag key={tag} category={tag} onRemove={() => removeTag(tag)} />
+      ))}
+
+      <div className="relative inline-block">
+        <button
+          onClick={() => setIsOpen(!isOpen)}
+          disabled={isUpdating}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+        >
+          {isUpdating ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <>
+              <Plus className="w-3 h-3" />
+              <span>Add</span>
+            </>
+          )}
+        </button>
+
+        {isOpen && (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
+            <div className="absolute left-0 top-full mt-1 z-50 bg-white rounded-lg shadow-lg border border-gray-200 py-1 min-w-[140px]">
+              {ALL_CATEGORIES.filter(cat => !currentTags.includes(cat)).map((cat) => {
+                const colors = TAG_COLORS[cat];
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => addTag(cat)}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-gray-50 text-left"
+                  >
+                    <span className={`w-2 h-2 rounded-full ${colors.dot}`} />
+                    {cat}
+                  </button>
+                );
+              })}
+              {ALL_CATEGORIES.filter(cat => !currentTags.includes(cat)).length === 0 && (
+                <p className="px-3 py-2 text-xs text-gray-400">All tags added</p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function FileStatusBadge({ status }: { status: ProjectFile["status"] }) {
   switch (status) {
     case "completed":
       return (
-        <span className="flex items-center gap-1 text-green-500 text-sm">
-          <CheckCircle className="w-4 h-4" />
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700">
+          <CheckCircle className="w-3 h-3" />
           Processed
         </span>
       );
     case "processing":
       return (
-        <span className="flex items-center gap-1 text-blue-500 text-sm">
-          <Loader2 className="w-4 h-4 animate-spin" />
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700">
+          <Loader2 className="w-3 h-3 animate-spin" />
           Processing
         </span>
       );
     case "pending":
       return (
-        <span className="flex items-center gap-1 text-yellow-500 text-sm">
-          <Clock className="w-4 h-4" />
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-700">
+          <Clock className="w-3 h-3" />
           Pending
         </span>
       );
     case "failed":
       return (
-        <span className="flex items-center gap-1 text-red-500 text-sm">
-          <AlertCircle className="w-4 h-4" />
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-700">
+          <AlertCircle className="w-3 h-3" />
           Failed
         </span>
       );
   }
 }
 
-function FileCard({
+// Notion-style table row for a file
+function FileTableRow({
   file,
   projectId,
   onDelete,
   isDeleting,
+  onCategoriesUpdate,
 }: {
   file: ProjectFile;
   projectId: number;
   onDelete: (fileId: number) => void;
   isDeleting: boolean;
+  onCategoriesUpdate: () => void;
 }) {
+  const [isUpdatingCategories, setIsUpdatingCategories] = useState(false);
   const { fileStatus } = useFileStatus(
     projectId,
     file.id,
@@ -71,34 +182,64 @@ function FileCard({
 
   const currentStatus = fileStatus?.status ?? file.status;
   const currentFile = fileStatus ?? file;
+  const categories = (fileStatus?.categories ?? file.categories ?? []) as DocumentCategory[];
+
+  const handleUpdateCategories = async (newCategories: DocumentCategory[]) => {
+    setIsUpdatingCategories(true);
+    try {
+      await projectsApi.updateFileCategories(projectId, file.id, newCategories);
+      onCategoriesUpdate();
+    } catch (error) {
+      console.error("Failed to update categories:", error);
+    } finally {
+      setIsUpdatingCategories(false);
+    }
+  };
 
   return (
-    <div className="flex items-center justify-between p-4 rounded-lg bg-secondary/30 border border-border/50 group">
-      <div className="flex items-center gap-3">
-        <FileText className="w-8 h-8 text-muted-foreground" />
-        <div>
-          <p className="font-medium">{currentFile.filename}</p>
-          <p className="text-xs text-muted-foreground">
-            Uploaded {new Date(currentFile.uploaded_at).toLocaleDateString()}
-            {fileStatus?.chunk_count !== undefined && (
-              <span> &bull; {fileStatus.chunk_count} chunks</span>
-            )}
-          </p>
-        </div>
-      </div>
-      <div className="flex items-center gap-3">
-        <div className="flex flex-col items-end gap-1">
-          <FileStatusBadge status={currentStatus} />
-          {currentFile.error_message && (
-            <p className="text-xs text-red-400 max-w-[200px] truncate" title={currentFile.error_message}>
-              {currentFile.error_message}
+    <tr className="border-b border-gray-100 hover:bg-gray-50/50 group">
+      {/* File Name */}
+      <td className="py-3 px-3">
+        <div className="flex items-center gap-2">
+          <FileText className="w-4 h-4 text-gray-400 flex-shrink-0" />
+          <div className="min-w-0">
+            <p className="font-medium text-sm text-gray-900 truncate">{currentFile.filename}</p>
+            <p className="text-xs text-gray-500">
+              {new Date(currentFile.uploaded_at).toLocaleDateString()}
             </p>
-          )}
+          </div>
         </div>
+      </td>
+
+      {/* Status */}
+      <td className="py-3 px-3 whitespace-nowrap">
+        <FileStatusBadge status={currentStatus} />
+        {currentFile.error_message && (
+          <p className="text-xs text-red-500 mt-1 truncate max-w-[100px]" title={currentFile.error_message}>
+            {currentFile.error_message}
+          </p>
+        )}
+      </td>
+
+      {/* Tags */}
+      <td className="py-3 px-3">
+        {currentStatus === "failed" ? (
+          <span className="text-xs text-gray-400">—</span>
+        ) : (
+          <InlineTagSelector
+            currentTags={categories}
+            onUpdate={handleUpdateCategories}
+            isUpdating={isUpdatingCategories}
+          />
+        )}
+      </td>
+
+      {/* Actions */}
+      <td className="py-3 px-2 w-10">
         <Button
           variant="ghost"
           size="icon"
-          className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
+          className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-red-500"
           onClick={() => onDelete(file.id)}
           disabled={isDeleting || currentStatus === "processing"}
           title="Delete file"
@@ -109,7 +250,55 @@ function FileCard({
             <Trash2 className="w-4 h-4" />
           )}
         </Button>
-      </div>
+      </td>
+    </tr>
+  );
+}
+
+// Notion-style documents table
+function DocumentsTable({
+  files,
+  projectId,
+  onDelete,
+  isDeleting,
+  onRefresh,
+}: {
+  files: ProjectFile[];
+  projectId: number;
+  onDelete: (fileId: number) => void;
+  isDeleting: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <div className="-mx-4">
+      <table className="w-full">
+        <thead>
+          <tr className="border-b border-gray-200">
+            <th className="text-left py-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
+              Name
+            </th>
+            <th className="text-left py-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">
+              Status
+            </th>
+            <th className="text-left py-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
+              Tags
+            </th>
+            <th className="py-2 px-2 w-10"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {files.map((file) => (
+            <FileTableRow
+              key={file.id}
+              file={file}
+              projectId={projectId}
+              onDelete={onDelete}
+              isDeleting={isDeleting}
+              onCategoriesUpdate={onRefresh}
+            />
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -273,7 +462,7 @@ export default function ProjectDetail() {
         <div className="grid gap-8 lg:grid-cols-2 max-w-6xl">
           {/* Files Section */}
           <GlassCard>
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-semibold">Documents</h2>
               <div>
                 <input
@@ -311,17 +500,13 @@ export default function ProjectDetail() {
                 <p className="text-sm">Upload PDFs or documents to analyze.</p>
               </div>
             ) : (
-              <div className="space-y-3">
-                {project.files.map((file) => (
-                  <FileCard
-                    key={file.id}
-                    file={file}
-                    projectId={numericProjectId}
-                    onDelete={handleDelete}
-                    isDeleting={isDeleting}
-                  />
-                ))}
-              </div>
+              <DocumentsTable
+                files={project.files}
+                projectId={numericProjectId}
+                onDelete={handleDelete}
+                isDeleting={isDeleting}
+                onRefresh={refetch}
+              />
             )}
           </GlassCard>
 

@@ -248,6 +248,8 @@ export interface Project {
   file_count: number;
 }
 
+export type DocumentCategory = 'Clinical' | 'Regulatory' | 'Manufacturing' | 'IP' | 'Commercial' | 'Other';
+
 export interface ProjectFile {
   id: number;
   filename: string;
@@ -256,6 +258,7 @@ export interface ProjectFile {
   uploaded_at: string;
   processed_at: string | null;
   chunk_count?: number;
+  categories?: DocumentCategory[];
 }
 
 export interface ProjectDetail extends Omit<Project, 'file_count'> {
@@ -419,6 +422,18 @@ export const projectsApi = {
   async deleteFile(projectId: number, fileId: number): Promise<{ message: string; file_id: number }> {
     const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}`, {
       method: 'DELETE',
+    });
+    return response.json();
+  },
+
+  async updateFileCategories(
+    projectId: number,
+    fileId: number,
+    categories: DocumentCategory[]
+  ): Promise<{ file_id: number; categories: DocumentCategory[]; message: string }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/categories`, {
+      method: 'PATCH',
+      body: JSON.stringify(categories),
     });
     return response.json();
   },
