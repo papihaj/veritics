@@ -27,6 +27,14 @@ def migrate():
         print("Adding 'team_members' column to projects table...")
         cursor.execute("ALTER TABLE projects ADD COLUMN team_members JSON")
 
+    # === Project files table migrations ===
+    cursor.execute("PRAGMA table_info(project_files)")
+    pf_columns = {row[1] for row in cursor.fetchall()}
+
+    if "categories" not in pf_columns:
+        print("Adding 'categories' column to project_files table...")
+        cursor.execute("ALTER TABLE project_files ADD COLUMN categories JSON")
+
     # === Chunks table migrations ===
     cursor.execute("PRAGMA table_info(chunks)")
     chunks_columns = {row[1] for row in cursor.fetchall()}
