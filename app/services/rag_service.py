@@ -104,8 +104,6 @@ def _search_chunks(
     return all_chunks
 
 
-=======
->>>>>>> 0130f5c8fa67ae3474a135e28e2c3e7f61fd19d9
 def _filter_stored_insights(insights: list[ProjectInsight]) -> list[ProjectInsight]:
     """
     Filter stored insights. Since insights are already grounded during extraction
