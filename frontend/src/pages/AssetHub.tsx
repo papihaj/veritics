@@ -28,7 +28,9 @@ import {
   useStrategicHighlights,
   useRisks,
   useKeyFindings,
+  useCommentCounts,
 } from "@/hooks/useProjects";
+import { CommentPanel } from "@/components/CommentPanel";
 import { useState } from "react";
 import {
   AssetSection,
@@ -166,11 +168,15 @@ function CategorySection({
   isExpanded,
   onToggle,
   onSourceClick,
+  onCommentClick,
+  onDocumentCommentClick,
 }: {
   data: CategoryData;
   isExpanded: boolean;
   onToggle: () => void;
   onSourceClick?: (source: string, page?: number) => void;
+  onCommentClick?: (category: string) => void;
+  onDocumentCommentClick?: (category: string, fileId: string) => void;
 }) {
   const config = categoryConfig[data.category] || {
     icon: <FileText className="w-5 h-5" />,
@@ -206,7 +212,14 @@ function CategorySection({
               {data.gapsCount} gaps
             </span>
           )}
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+          <span
+            role="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCommentClick?.(data.category);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600 hover:bg-blue-100 hover:text-blue-700 transition-colors cursor-pointer"
+          >
             <MessageSquare className="w-3 h-3" />
             {data.commentsCount}
           </span>
@@ -237,6 +250,8 @@ function CategorySection({
                     <th className="text-left py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50">
                       Approver
                     </th>
+                    <th className="text-right py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50 w-16">
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -255,12 +270,21 @@ function CategorySection({
                         <td className="py-3 px-4">
                           <ApproverCell approver={doc.approver} />
                         </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            onClick={() => onDocumentCommentClick?.(data.category, doc.id)}
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                            title="Comments"
+                          >
+                            <MessageSquare className="w-4 h-4" />
+                          </button>
+                        </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
                       <td
-                        colSpan={3}
+                        colSpan={4}
                         className="py-6 text-center text-sm text-gray-500"
                       >
                         No documents in this category
@@ -515,7 +539,8 @@ function buildCategoryData(
   strategicHighlights: StrategicHighlight[],
   risks: Risk[],
   keyFindings: KeyFinding[],
-  projectFiles: { filename: string; status: string; categories?: string[] }[] = []
+  projectFiles: { filename: string; status: string; categories?: string[] }[] = [],
+  commentCounts: Record<string, number> = {}
 ): CategoryData[] {
   // Map file tags to UI category names
   const tagToCategoryUI: Record<string, string> = {
@@ -686,7 +711,7 @@ function buildCategoryData(
       iconColor: categoryConfig[category]?.iconColor || "text-gray-600",
       documentCount: documents.length,
       gapsCount,
-      commentsCount: Math.min(keyFindingsItems.length, 5),
+      commentsCount: commentCounts[category] || 0,
       documents,
       keyParameters: keyParams.slice(0, 10), // Limit to 10 parameters
       keyFindings: keyFindingsItems.slice(0, 5), // Limit to 5 findings
@@ -709,6 +734,11 @@ export default function AssetHub() {
   const { risks, isLoading: risksLoading } = useRisks(numericProjectId);
   const { keyFindings, isLoading: findingsLoading } =
     useKeyFindings(numericProjectId);
+  const { commentCounts } = useCommentCounts(numericProjectId);
+
+  // Comment panel state
+  const [commentPanelOpen, setCommentPanelOpen] = useState(false);
+  const [commentCategory, setCommentCategory] = useState("");
 
   // Track which sections are expanded (first one expanded by default)
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
@@ -797,7 +827,8 @@ export default function AssetHub() {
       filename: f.filename,
       status: f.status,
       categories: f.categories,
-    })) || []
+    })) || [],
+    commentCounts
   );
 
   const totalAssets =
@@ -821,6 +852,14 @@ export default function AssetHub() {
         pdfUrl={pdfUrl}
         initialPage={pdfPage}
         title={pdfTitle}
+      />
+
+      {/* Comment Panel */}
+      <CommentPanel
+        projectId={numericProjectId}
+        category={commentCategory}
+        open={commentPanelOpen}
+        onOpenChange={setCommentPanelOpen}
       />
 
       {/* Loading overlay for PDF fetch */}
@@ -886,6 +925,14 @@ export default function AssetHub() {
                   isExpanded={expandedSections.has(data.category)}
                   onToggle={() => toggleSection(data.category)}
                   onSourceClick={handleSourceClick}
+                  onCommentClick={(category) => {
+                    setCommentCategory(category);
+                    setCommentPanelOpen(true);
+                  }}
+                  onDocumentCommentClick={(category) => {
+                    setCommentCategory(category);
+                    setCommentPanelOpen(true);
+                  }}
                 />
               ))}
             </div>

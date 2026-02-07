@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.extraction.pipeline import process_document_async, process_insights_async
-from app.schemas import AskQuestionRequest, ProjectCreate, ProjectUpdate
-from app.services import project_service, rag_service
+from app.schemas import AskQuestionRequest, CommentCreate, ProjectCreate, ProjectUpdate
+from app.services import comment_service, project_service, rag_service
 from app.services.s3_service import upload_file as s3_upload
 
 router = APIRouter()
@@ -446,6 +446,100 @@ async def get_asset_sections(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch assets: {str(e)}")
+
+
+# ── Comments ───────────────────────────────────────────────────────────────
+
+
+@router.post("/projects/{project_id}/comments")
+async def create_comment(
+    project_id: int,
+    payload: CommentCreate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Create a comment on a project category or document."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        comment = comment_service.create_comment(
+            db,
+            project_id=project_id,
+            user_id=user.id,
+            user_email=getattr(user, "email", user.id),
+            content=payload.content,
+            category=payload.category,
+            file_id=payload.file_id,
+            parent_id=payload.parent_id,
+        )
+        return comment
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create comment: {str(e)}")
+
+
+@router.get("/projects/{project_id}/comments")
+async def get_comments(
+    project_id: int,
+    category: str | None = None,
+    file_id: int | None = None,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """List comments for a project, optionally filtered by category or file."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        comments = comment_service.get_comments(db, project_id, category=category, file_id=file_id)
+        return {"comments": comments}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch comments: {str(e)}")
+
+
+@router.delete("/projects/{project_id}/comments/{comment_id}")
+async def delete_comment(
+    project_id: int,
+    comment_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Delete own comment."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        deleted = comment_service.delete_comment(db, comment_id, user.id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Comment not found or not yours")
+        return {"message": "Comment deleted", "comment_id": comment_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete comment: {str(e)}")
+
+
+@router.get("/projects/{project_id}/comments/counts")
+async def get_comment_counts(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Get comment counts by category for badge display."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        counts = comment_service.get_comment_counts(db, project_id)
+        return {"counts": counts}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch comment counts: {str(e)}")
 
 
 # ── Stub / TODO endpoints ──────────────────────────────────────────────────

@@ -117,6 +117,35 @@ class ProjectInsight(Base):
     project = relationship("Project")
 
 
+class Comment(Base):
+    """A comment on a project category or document, with optional reply threading."""
+
+    __tablename__ = "comments"
+    __table_args__ = (
+        Index("ix_comments_project_category", "project_id", "category"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    category = Column(String(50), nullable=False)
+    file_id = Column(Integer, ForeignKey("project_files.id"), nullable=True)
+    parent_id = Column(Integer, ForeignKey("comments.id"), nullable=True)
+    user_id = Column(String(255), nullable=False)
+    user_email = Column(String(255), nullable=False)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    project = relationship("Project")
+    replies = relationship(
+        "Comment",
+        foreign_keys=[parent_id],
+        cascade="all, delete-orphan",
+        single_parent=True,
+    )
+
+
 class Chunk(Base):
     __tablename__ = "chunks"
     __table_args__ = (
