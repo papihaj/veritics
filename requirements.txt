@@ -22,3 +22,4 @@ python-dotenv
 huggingface-hub
 supabase
 sentence-transformers>=2.2.0
+pypdf>=4.0.0

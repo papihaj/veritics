@@ -34,7 +34,11 @@ class Vectorizer:
     def _load_model(self):
         """Load the embedding model based on provider."""
         if self.provider == "huggingface":
-            self.model = SentenceTransformer(self.model_name, device="cpu")
+            self.model = SentenceTransformer(
+                self.model_name,
+                device="cpu",
+                model_kwargs={"device_map": None, "low_cpu_mem_usage": False},
+            )
         elif self.provider == "openai":
             # TODO: Implement OpenAI embeddings
             raise NotImplementedError("OpenAI embeddings not yet implemented")

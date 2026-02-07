@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.db.schema import ProjectFile, ProjectInsight
 from app.extraction.vectorizer import get_vectorizer
 from app.intelligence.llm_client import build_context_from_chunks, get_llm_client
+from app.intelligence.reranker import get_reranker
 from app.models.chroma_client import get_chroma_client
 
 # ---------------------------------------------------------------------------
@@ -68,9 +69,17 @@ def _search_chunks(
     queries: list[str],
     chroma_client,
     vectorizer,
-    n_results: int = 12,
+    n_results: int = 20,
+    rerank_query: str | None = None,
+    rerank_top_k: int = 15,
 ) -> list[dict[str, Any]]:
-    """Run semantic search for the project and return deduplicated chunks."""
+    """Run semantic search for the project and return deduplicated, reranked chunks.
+
+    Args:
+        rerank_query: If provided, rerank results using the cross-encoder.
+                      Typically the primary question or extraction task.
+        rerank_top_k: Number of chunks to keep after reranking.
+    """
     seen_ids: set[str] = set()
     all_chunks: list[dict[str, Any]] = []
 
@@ -105,6 +114,16 @@ def _search_chunks(
             continue
 
     all_chunks.sort(key=lambda x: x["distance"])
+
+    # Apply cross-encoder reranking if a rerank query is provided
+    if rerank_query and len(all_chunks) > 1:
+        try:
+            reranker = get_reranker()
+            all_chunks = reranker.rerank(rerank_query, all_chunks, top_k=rerank_top_k)
+        except Exception:
+            # Fall back to embedding-distance ordering
+            pass
+
     return all_chunks
 
 
@@ -441,6 +460,7 @@ def get_risks(db: Session, project_id: int) -> tuple[list[dict[str, Any]], str]:
                     "severity": (ins.importance or "medium").title(),
                     "evidence": (ins.extra_data or {}).get("evidence"),
                     "mitigation": (ins.extra_data or {}).get("mitigation"),
+                    "regulatory_implication": (ins.extra_data or {}).get("regulatory_implication"),
                     "source": source,
                     "evidence_quotes": (ins.extra_data or {}).get("evidence_quotes", []),
                     "source_chunk_ids": (ins.extra_data or {}).get("source_chunk_ids", []),
@@ -544,6 +564,7 @@ def get_clinical_highlights(
                         "statistical_significance"
                     ),
                     "patient_population": (ins.extra_data or {}).get("patient_population"),
+                    "regulatory_implication": (ins.extra_data or {}).get("regulatory_implication"),
                     "source": (ins.extra_data or {}).get("source"),
                     "evidence_quotes": (ins.extra_data or {}).get("evidence_quotes", []),
                     "source_chunk_ids": (ins.extra_data or {}).get("source_chunk_ids", []),
@@ -596,6 +617,7 @@ def get_strategic_highlights(
                     "category": ins.title or "General",
                     "importance": (ins.importance or "medium").title(),
                     "actionable_insight": (ins.extra_data or {}).get("actionable_insight"),
+                    "regulatory_implication": (ins.extra_data or {}).get("regulatory_implication"),
                     "source": source,
                     "evidence_quotes": (ins.extra_data or {}).get("evidence_quotes", []),
                     "source_chunk_ids": (ins.extra_data or {}).get("source_chunk_ids", []),
@@ -663,6 +685,7 @@ def get_asset_sections(
                 "source": metadata.get("source"),
                 "page": metadata.get("start_page"),
                 "importance": ins.importance or "medium",
+                "regulatory_implication": metadata.get("regulatory_implication"),
                 "tags": metadata.get("tags", []),
             }
         )
@@ -772,7 +795,9 @@ def answer_question(
         [question],
         chroma_client,
         vectorizer,
-        n_results=12,
+        n_results=20,
+        rerank_query=question,
+        rerank_top_k=15,
     )
 
     section_chunks = _filter_chunks_by_section(raw_chunks, section)
@@ -782,7 +807,7 @@ def answer_question(
             [],
         )
 
-    top_chunks = section_chunks[:10]
+    top_chunks = section_chunks[:15]
     context = build_context_from_chunks(top_chunks)
     llm = get_llm_client()
 

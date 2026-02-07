@@ -59,12 +59,14 @@ interface KeyParameter {
   value: string;
   sourceReference?: string;
   page?: number;
+  regulatoryImplication?: string;
 }
 
 interface KeyFindingItem {
   id: string;
   text: string;
   type: "warning" | "alert";
+  regulatoryImplication?: string;
 }
 
 interface CategoryData {
@@ -330,7 +332,16 @@ function CategorySection({
                           {param.parameter}
                         </td>
                         <td className="py-3 px-4 text-sm text-gray-700">
-                          {param.value}
+                          <div>{param.value}</div>
+                          {param.regulatoryImplication && (
+                            <div className="mt-1.5 flex items-start gap-1.5 text-xs text-blue-700">
+                              <Shield className="w-3.5 h-3.5 text-blue-500 flex-shrink-0 mt-0.5" />
+                              <span>
+                                <span className="font-semibold">Precedent:</span>{" "}
+                                {param.regulatoryImplication}
+                              </span>
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           {param.sourceReference ? (
@@ -371,26 +382,37 @@ function CategorySection({
                 {data.keyFindings.map((finding) => (
                   <div
                     key={finding.id}
-                    className={`flex items-center gap-3 p-4 rounded-lg ${
+                    className={`p-4 rounded-lg ${
                       finding.type === "alert"
                         ? "bg-red-50 border border-red-100"
                         : "bg-amber-50 border border-amber-100"
                     }`}
                   >
-                    {finding.type === "alert" ? (
-                      <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0" />
-                    ) : (
-                      <Flag className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                    <div className="flex items-center gap-3">
+                      {finding.type === "alert" ? (
+                        <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0" />
+                      ) : (
+                        <Flag className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                      )}
+                      <span
+                        className={`text-sm ${
+                          finding.type === "alert"
+                            ? "text-red-700"
+                            : "text-amber-700"
+                        }`}
+                      >
+                        {finding.text}
+                      </span>
+                    </div>
+                    {finding.regulatoryImplication && (
+                      <div className="mt-2 ml-8 flex items-start gap-2 p-2.5 bg-white/60 rounded border border-blue-100">
+                        <Shield className="w-4 h-4 text-blue-500 flex-shrink-0 mt-0.5" />
+                        <span className="text-xs text-blue-800">
+                          <span className="font-semibold">Regulatory precedent:</span>{" "}
+                          {finding.regulatoryImplication}
+                        </span>
+                      </div>
                     )}
-                    <span
-                      className={`text-sm ${
-                        finding.type === "alert"
-                          ? "text-red-700"
-                          : "text-amber-700"
-                      }`}
-                    >
-                      {finding.text}
-                    </span>
                   </div>
                 ))}
               </div>
@@ -449,6 +471,7 @@ function transformClinicalHighlights(highlights: ClinicalHighlight[]): {
         id: `clinical-finding-${h.id}`,
         text: h.content,
         type: idx % 2 === 0 ? "warning" : "alert",
+        regulatoryImplication: h.regulatory_implication || undefined,
       });
     }
   });
@@ -480,6 +503,7 @@ function transformStrategicHighlights(highlights: StrategicHighlight[]): {
         id: `strategic-finding-${h.id}`,
         text: h.content,
         type: "warning",
+        regulatoryImplication: h.regulatory_implication || undefined,
       });
     }
   });
@@ -493,6 +517,7 @@ function transformRisks(risks: Risk[]): KeyFindingItem[] {
     id: `risk-${r.id}`,
     text: r.content,
     type: r.severity === "High" || r.severity === "high" ? "alert" : "warning",
+    regulatoryImplication: r.regulatory_implication || undefined,
   }));
 }
 
@@ -519,6 +544,7 @@ function transformAssetItems(items: AssetSection["items"]): {
         id: `asset-finding-${item.id}`,
         text: item.title || item.content,
         type: "warning",
+        regulatoryImplication: item.regulatory_implication || undefined,
       });
     } else {
       keyParameters.push({
@@ -530,6 +556,7 @@ function transformAssetItems(items: AssetSection["items"]): {
         sourceReference: item.source
           ? `${item.source}${item.page ? `, p.${item.page}` : ""}`
           : undefined,
+        regulatoryImplication: item.regulatory_implication || undefined,
       });
     }
   });

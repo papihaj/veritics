@@ -103,7 +103,7 @@ data/
 - **Layered backend**: `endpoints/ → services/ → db/schema`. Endpoint handlers are thin; business logic lives in `services/`. Services own their own DB sessions and do not import FastAPI.
 - **Config centralised**: Everything reads from `app/core/config.py`. `.env` is loaded once at import time. AWS, Supabase, LLM, embedding, and Chroma settings all live here.
 - **Auth flow**: `core/security.py` holds the Supabase client and the `get_current_user` dependency. Endpoints declare `Depends(get_current_user)`; no endpoint touches Supabase directly.
-- **RAG pattern**: `rag_service.py` runs multiple semantic queries via ChromaDB, deduplicates, builds an LLM context string, calls the LLM, and returns structured data. Endpoints that have pre-extracted `ProjectInsight` rows return those first; the RAG path is a fallback for older projects.
+- **RAG pattern**: `rag_service.py` runs multiple semantic queries via ChromaDB, deduplicates, reranks via cross-encoder (`intelligence/reranker.py`), builds a structured LLM context string (text chunks then tables), calls the LLM, and returns structured data. Endpoints that have pre-extracted `ProjectInsight` rows return those first; the RAG path is a fallback for older projects.
 - **Background processing**: File uploads trigger `process_document_async` (via FastAPI `BackgroundTasks`), which runs the full extraction pipeline defined in `extraction/pipeline.py`.
 - **Frontend routing**: Protected routes wrap authenticated pages via `ProtectedRoute` component
 - **State management**: React Context for auth + TanStack Query for server state
@@ -194,11 +194,11 @@ Copy `.env.template` to `.env`. All variables are read centrally in `app/core/co
 **Embeddings**
 
 - `EMBEDDING_PROVIDER` - `huggingface` (default), `openai`, or `local`
-- `EMBEDDING_MODEL` - Sentence-Transformers model (default: `sentence-transformers/all-MiniLM-L6-v2`)
+- `EMBEDDING_MODEL` - Sentence-Transformers model (default: `BAAI/bge-base-en-v1.5`)
 
 **ChromaDB**
 
-- `CHROMA_COLLECTION_NAME` - Vector collection name (default: `pharma_chunks`)
+- `CHROMA_COLLECTION_NAME` - Vector collection name (default: `pharma_chunks_bge`)
 
 ## Development Notes
 

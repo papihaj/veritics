@@ -16,12 +16,12 @@ LLM_MODEL = os.getenv("LLM_MODEL", "llama3.1")
 
 # Embedding Configuration
 EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "huggingface")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-EMBEDDING_DIMENSION = 384
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5")
+EMBEDDING_DIMENSION = 768
 
 # Chroma Configuration
 CHROMA_DIR = DATA_DIR / "chroma"
-CHROMA_COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "pharma_chunks")
+CHROMA_COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "pharma_chunks_bge")
 
 # Source credibility configuration (for competitive/market analysis)
 DEFAULT_CREDIBLE_SOURCES = [
