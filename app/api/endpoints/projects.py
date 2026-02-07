@@ -347,7 +347,11 @@ async def get_key_findings(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
+<<<<<<< HEAD
         key_findings, status = await run_in_threadpool(rag_service.get_key_findings, db, project_id)
+=======
+        key_findings, status = rag_service.get_key_findings(db, project_id)
+>>>>>>> 0130f5c8fa67ae3474a135e28e2c3e7f61fd19d9
         return {"status": status, "key_findings": key_findings}
     except HTTPException:
         raise
@@ -365,7 +369,11 @@ async def get_risks(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
+<<<<<<< HEAD
         risks, status = await run_in_threadpool(rag_service.get_risks, db, project_id)
+=======
+        risks, status = rag_service.get_risks(db, project_id)
+>>>>>>> 0130f5c8fa67ae3474a135e28e2c3e7f61fd19d9
         return {"status": status, "risks": risks}
     except HTTPException:
         raise
@@ -383,7 +391,11 @@ async def get_molecule_data(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
+<<<<<<< HEAD
         molecule, status = await run_in_threadpool(rag_service.get_molecule_data, db, project_id)
+=======
+        molecule, status = rag_service.get_molecule_data(db, project_id)
+>>>>>>> 0130f5c8fa67ae3474a135e28e2c3e7f61fd19d9
         return {"status": status, "molecule": molecule}
     except HTTPException:
         raise
@@ -401,9 +413,13 @@ async def get_clinical_highlights(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
+<<<<<<< HEAD
         highlights, status = await run_in_threadpool(
             rag_service.get_clinical_highlights, db, project_id
         )
+=======
+        highlights, status = rag_service.get_clinical_highlights(db, project_id)
+>>>>>>> 0130f5c8fa67ae3474a135e28e2c3e7f61fd19d9
         return {"status": status, "clinical_highlights": highlights}
     except HTTPException:
         raise
@@ -423,9 +439,13 @@ async def get_strategic_highlights(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
+<<<<<<< HEAD
         highlights, status = await run_in_threadpool(
             rag_service.get_strategic_highlights, db, project_id
         )
+=======
+        highlights, status = rag_service.get_strategic_highlights(db, project_id)
+>>>>>>> 0130f5c8fa67ae3474a135e28e2c3e7f61fd19d9
         return {"status": status, "strategic_highlights": highlights}
     except HTTPException:
         raise
@@ -445,7 +465,11 @@ async def get_asset_sections(
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
+<<<<<<< HEAD
         assets, status = await run_in_threadpool(rag_service.get_asset_sections, db, project_id)
+=======
+        assets, status = rag_service.get_asset_sections(db, project_id)
+>>>>>>> 0130f5c8fa67ae3474a135e28e2c3e7f61fd19d9
         return {"status": status, "assets": assets}
     except HTTPException:
         raise

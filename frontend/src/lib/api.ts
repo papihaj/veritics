@@ -248,6 +248,8 @@ export interface Project {
   file_count: number;
 }
 
+export type DocumentCategory = 'Clinical' | 'Regulatory' | 'Manufacturing' | 'IP' | 'Commercial' | 'Other';
+
 export interface ProjectFile {
   id: number;
   filename: string;
@@ -256,6 +258,7 @@ export interface ProjectFile {
   uploaded_at: string;
   processed_at: string | null;
   chunk_count?: number;
+  categories?: DocumentCategory[];
 }
 
 export interface ProjectDetail extends Omit<Project, 'file_count'> {
@@ -359,6 +362,28 @@ export interface AskQuestionRequest {
   section?: string;
 }
 
+// Comment types
+export interface Comment {
+  id: number;
+  project_id: number;
+  category: string;
+  file_id: number | null;
+  parent_id: number | null;
+  user_id: string;
+  user_email: string;
+  content: string;
+  created_at: string;
+  updated_at: string | null;
+  replies: Comment[];
+}
+
+export interface CreateCommentRequest {
+  content: string;
+  category: string;
+  file_id?: number;
+  parent_id?: number;
+}
+
 // Projects API
 export const projectsApi = {
   async create(data: CreateProjectRequest): Promise<Project> {
@@ -419,6 +444,18 @@ export const projectsApi = {
   async deleteFile(projectId: number, fileId: number): Promise<{ message: string; file_id: number }> {
     const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}`, {
       method: 'DELETE',
+    });
+    return response.json();
+  },
+
+  async updateFileCategories(
+    projectId: number,
+    fileId: number,
+    categories: DocumentCategory[]
+  ): Promise<{ file_id: number; categories: DocumentCategory[]; message: string }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/categories`, {
+      method: 'PATCH',
+      body: JSON.stringify(categories),
     });
     return response.json();
   },
@@ -484,5 +521,38 @@ export const projectsApi = {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  },
+
+  async getComments(projectId: number, category?: string, fileId?: number): Promise<{ comments: Comment[] }> {
+    const params = new URLSearchParams();
+    if (category) params.set('category', category);
+    if (fileId !== undefined) params.set('file_id', String(fileId));
+    const qs = params.toString();
+    const response = await fetchWithAuth(`/projects/${projectId}/comments${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async createComment(projectId: number, data: CreateCommentRequest): Promise<Comment> {
+    const response = await fetchWithAuth(`/projects/${projectId}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return response.json();
+  },
+
+  async deleteComment(projectId: number, commentId: number): Promise<{ message: string; comment_id: number }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/comments/${commentId}`, {
+      method: 'DELETE',
+    });
+    return response.json();
+  },
+
+  async getCommentCounts(projectId: number): Promise<{ counts: Record<string, number> }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/comments/counts`, {
+      method: 'GET',
+    });
+    return response.json();
   },
 };

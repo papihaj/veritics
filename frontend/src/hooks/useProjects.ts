@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { projectsApi, Project, ProjectDetail, KeyFinding, MoleculeData, ClinicalHighlight, StrategicHighlight, Risk, CreateProjectRequest, AssetSection } from '@/lib/api';
+import { projectsApi, Project, ProjectDetail, KeyFinding, MoleculeData, ClinicalHighlight, StrategicHighlight, Risk, CreateProjectRequest, AssetSection, CreateCommentRequest } from '@/lib/api';
 
 export function useProjects() {
   const queryClient = useQueryClient();
@@ -247,5 +247,77 @@ export function useAssets(projectId: number | null) {
     isLoading,
     error,
     refetch,
+  };
+}
+
+export function useComments(projectId: number | null, category?: string, fileId?: number) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['comments', projectId, category, fileId],
+    queryFn: async () => {
+      if (!projectId) return [];
+      const response = await projectsApi.getComments(projectId, category, fileId);
+      return response.comments;
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    comments: data ?? [],
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+export function useCommentCounts(projectId: number | null) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['commentCounts', projectId],
+    queryFn: async () => {
+      if (!projectId) return {};
+      const response = await projectsApi.getCommentCounts(projectId);
+      return response.counts;
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    commentCounts: data ?? {},
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+export function useCreateComment(projectId: number) {
+  const queryClient = useQueryClient();
+
+  const mutation = useMutation({
+    mutationFn: (data: CreateCommentRequest) => projectsApi.createComment(projectId, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['comments', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['commentCounts', projectId] });
+    },
+  });
+
+  return {
+    createComment: mutation.mutateAsync,
+    isCreating: mutation.isPending,
+  };
+}
+
+export function useDeleteComment(projectId: number) {
+  const queryClient = useQueryClient();
+
+  const mutation = useMutation({
+    mutationFn: (commentId: number) => projectsApi.deleteComment(projectId, commentId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['comments', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['commentCounts', projectId] });
+    },
+  });
+
+  return {
+    deleteComment: mutation.mutateAsync,
+    isDeleting: mutation.isPending,
   };
 }

@@ -28,7 +28,9 @@ import {
   useStrategicHighlights,
   useRisks,
   useKeyFindings,
+  useCommentCounts,
 } from "@/hooks/useProjects";
+import { CommentPanel } from "@/components/CommentPanel";
 import { useState } from "react";
 import {
   AssetSection,
@@ -166,11 +168,15 @@ function CategorySection({
   isExpanded,
   onToggle,
   onSourceClick,
+  onCommentClick,
+  onDocumentCommentClick,
 }: {
   data: CategoryData;
   isExpanded: boolean;
   onToggle: () => void;
   onSourceClick?: (source: string, page?: number) => void;
+  onCommentClick?: (category: string) => void;
+  onDocumentCommentClick?: (category: string, fileId: string) => void;
 }) {
   const config = categoryConfig[data.category] || {
     icon: <FileText className="w-5 h-5" />,
@@ -206,7 +212,14 @@ function CategorySection({
               {data.gapsCount} gaps
             </span>
           )}
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600">
+          <span
+            role="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCommentClick?.(data.category);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600 hover:bg-blue-100 hover:text-blue-700 transition-colors cursor-pointer"
+          >
             <MessageSquare className="w-3 h-3" />
             {data.commentsCount}
           </span>
@@ -237,6 +250,8 @@ function CategorySection({
                     <th className="text-left py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50">
                       Approver
                     </th>
+                    <th className="text-right py-3 px-4 text-sm font-medium text-gray-500 bg-gray-50 w-16">
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -255,12 +270,21 @@ function CategorySection({
                         <td className="py-3 px-4">
                           <ApproverCell approver={doc.approver} />
                         </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            onClick={() => onDocumentCommentClick?.(data.category, doc.id)}
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                            title="Comments"
+                          >
+                            <MessageSquare className="w-4 h-4" />
+                          </button>
+                        </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
                       <td
-                        colSpan={3}
+                        colSpan={4}
                         className="py-6 text-center text-sm text-gray-500"
                       >
                         No documents in this category
@@ -508,15 +532,44 @@ function transformAssetItems(items: AssetSection["items"]): {
   return { keyParameters, keyFindings };
 }
 
-// Build category data from all sources
+// Build category data from all sources - show all categories, but only populate data for tagged ones
 function buildCategoryData(
   assets: AssetSection[],
   clinicalHighlights: ClinicalHighlight[],
   strategicHighlights: StrategicHighlight[],
   risks: Risk[],
   keyFindings: KeyFinding[],
-  projectFiles: { filename: string; status: string }[] = []
+  projectFiles: { filename: string; status: string; categories?: string[] }[] = [],
+  commentCounts: Record<string, number> = {}
 ): CategoryData[] {
+  // Map file tags to UI category names
+  const tagToCategoryUI: Record<string, string> = {
+    Clinical: "Clinical",
+    Regulatory: "Regulatory",
+    Manufacturing: "Manufacturing (CMC)",
+    IP: "Intellectual Property",
+    Commercial: "Commercial",
+  };
+
+  // Get the set of categories that have at least one tagged file
+  const taggedCategories = new Set<string>();
+  const filesByCategory = new Map<string, typeof projectFiles>();
+
+  projectFiles.forEach((file) => {
+    if (file.categories && file.categories.length > 0) {
+      file.categories.forEach((tag) => {
+        const uiCategory = tagToCategoryUI[tag];
+        if (uiCategory) {
+          taggedCategories.add(uiCategory);
+          if (!filesByCategory.has(uiCategory)) {
+            filesByCategory.set(uiCategory, []);
+          }
+          filesByCategory.get(uiCategory)!.push(file);
+        }
+      });
+    }
+  });
+
   // Category name mapping from backend to UI
   const categoryMapping: Record<string, string> = {
     Clinical: "Clinical",
@@ -530,13 +583,9 @@ function buildCategoryData(
     ip: "Intellectual Property",
     Commercial: "Commercial",
     commercial: "Commercial",
-    Strategic: "Strategic",
-    strategic: "Strategic",
-    "Risk Analysis": "Risk Analysis",
-    risk: "Risk Analysis",
   };
 
-  // Categories to display (in order)
+  // Show ALL categories, but only populate data for tagged ones
   const categoriesToShow = [
     "Clinical",
     "Regulatory",
@@ -553,116 +602,102 @@ function buildCategoryData(
     assetMap.set(normalizedCategory, section);
   });
 
-  // Transform clinical highlights
-  const clinicalTransformed = transformClinicalHighlights(clinicalHighlights);
+  // Transform clinical highlights (only if Clinical is tagged)
+  const clinicalTransformed = taggedCategories.has("Clinical")
+    ? transformClinicalHighlights(clinicalHighlights)
+    : { keyParameters: [], keyFindings: [] };
 
-  // Transform strategic highlights
-  const strategicTransformed = transformStrategicHighlights(strategicHighlights);
+  // Transform strategic highlights (only if Commercial is tagged)
+  const strategicTransformed = taggedCategories.has("Commercial")
+    ? transformStrategicHighlights(strategicHighlights)
+    : { keyParameters: [], keyFindings: [] };
 
-  // Transform risks (these could go into Clinical or a separate Risk section)
+  // Transform risks (only show in categories that are tagged)
   const riskFindings = transformRisks(risks);
 
-  // Transform general key findings
+  // Transform general key findings - these are shown ONLY in categories that match file tags
   const generalFindings = transformKeyFindings(keyFindings);
 
-  // Build the category data
-  return categoriesToShow.map((category, catIndex) => {
-    const section = assetMap.get(category);
+  // Build the category data for ALL categories
+  return categoriesToShow.map((category) => {
+    // Check if this category has any tagged files
+    const isTagged = taggedCategories.has(category);
+
+    // Only get asset data if the category is tagged
+    const section = isTagged ? assetMap.get(category) : undefined;
     const assetTransformed = section
       ? transformAssetItems(section.items)
       : { keyParameters: [], keyFindings: [] };
 
-    // Merge data based on category
+    // Get files tagged with this category (empty if not tagged)
+    const categoryFiles = isTagged ? (filesByCategory.get(category) || []) : [];
+
+    // Merge data based on category - only if tagged
     let keyParams: KeyParameter[] = [];
     let keyFindingsItems: KeyFindingItem[] = [];
 
-    if (category === "Clinical") {
-      // Clinical section gets clinical highlights + clinical assets + some risks
-      keyParams = [
-        ...clinicalTransformed.keyParameters,
-        ...assetTransformed.keyParameters,
-      ];
-      keyFindingsItems = [
-        ...clinicalTransformed.keyFindings,
-        ...assetTransformed.keyFindings,
-        // Add clinical-related risks
-        ...riskFindings.filter(
-          (r) =>
-            r.text.toLowerCase().includes("safety") ||
-            r.text.toLowerCase().includes("adverse") ||
-            r.text.toLowerCase().includes("clinical")
-        ),
-      ];
-    } else if (category === "Commercial") {
-      // Commercial gets strategic highlights + commercial assets
-      keyParams = [
-        ...strategicTransformed.keyParameters,
-        ...assetTransformed.keyParameters,
-      ];
-      keyFindingsItems = [
-        ...strategicTransformed.keyFindings,
-        ...assetTransformed.keyFindings,
-      ];
-    } else {
-      // Other categories get their asset data + any relevant general findings
-      keyParams = assetTransformed.keyParameters;
-      keyFindingsItems = assetTransformed.keyFindings;
-
-      // Add relevant general findings based on category keywords
-      const categoryKeywords: Record<string, string[]> = {
-        Regulatory: ["fda", "ema", "approval", "regulatory", "submission"],
-        "Manufacturing (CMC)": [
-          "manufacturing",
-          "production",
-          "formulation",
-          "cmc",
-          "scale",
-        ],
-        "Intellectual Property": ["patent", "ip", "exclusivity", "license"],
-      };
-
-      const keywords = categoryKeywords[category] || [];
-      if (keywords.length > 0) {
-        const relevantFindings = generalFindings.filter((f) =>
-          keywords.some((kw) => f.text.toLowerCase().includes(kw))
-        );
-        keyFindingsItems = [...keyFindingsItems, ...relevantFindings];
-
-        // Also add relevant risks
-        const relevantRisks = riskFindings.filter((r) =>
-          keywords.some((kw) => r.text.toLowerCase().includes(kw))
-        );
-        keyFindingsItems = [...keyFindingsItems, ...relevantRisks];
+    if (isTagged) {
+      if (category === "Clinical") {
+        // Clinical section gets clinical highlights + clinical assets + some risks
+        keyParams = [
+          ...clinicalTransformed.keyParameters,
+          ...assetTransformed.keyParameters,
+        ];
+        keyFindingsItems = [
+          ...clinicalTransformed.keyFindings,
+          ...assetTransformed.keyFindings,
+          // Add clinical-related risks
+          ...riskFindings.filter(
+            (r) =>
+              r.text.toLowerCase().includes("safety") ||
+              r.text.toLowerCase().includes("adverse") ||
+              r.text.toLowerCase().includes("clinical")
+          ),
+          // Add general key findings for Clinical category
+          ...generalFindings,
+        ];
+      } else if (category === "Commercial") {
+        // Commercial gets strategic highlights + commercial assets
+        keyParams = [
+          ...strategicTransformed.keyParameters,
+          ...assetTransformed.keyParameters,
+        ];
+        keyFindingsItems = [
+          ...strategicTransformed.keyFindings,
+          ...assetTransformed.keyFindings,
+        ];
+      } else {
+        // Other categories get their asset data only
+        keyParams = assetTransformed.keyParameters;
+        keyFindingsItems = assetTransformed.keyFindings;
       }
+
+      // Deduplicate key findings by text
+      const seenTexts = new Set<string>();
+      keyFindingsItems = keyFindingsItems.filter((f) => {
+        const key = f.text.substring(0, 100);
+        if (seenTexts.has(key)) return false;
+        seenTexts.add(key);
+        return true;
+      });
     }
 
-    // Deduplicate key findings by text
-    const seenTexts = new Set<string>();
-    keyFindingsItems = keyFindingsItems.filter((f) => {
-      const key = f.text.substring(0, 100);
-      if (seenTexts.has(key)) return false;
-      seenTexts.add(key);
-      return true;
-    });
-
-    // Create documents from project files (simplified - in real app would filter by category)
-    const documents: Document[] = projectFiles
-      .slice(catIndex * 2, catIndex * 2 + 3)
-      .map((file, idx) => ({
-        id: `doc-${catIndex}-${idx}`,
-        fileName: file.filename,
-        status:
-          file.status === "completed"
-            ? ("approved" as const)
-            : ("pending_review" as const),
-        approver:
-          file.status === "completed"
-            ? {
-                initials: "SC",
-                name: "System Completed",
-              }
-            : undefined,
-      }));
+    // Create documents from files tagged with this category (empty if not tagged)
+    const documents: Document[] = categoryFiles.map((file, idx) => ({
+      id: `doc-${category}-${idx}`,
+      fileName: file.filename,
+      status:
+        file.status === "completed"
+          ? ("approved" as const)
+          : ("pending_review" as const),
+      approver:
+        file.status === "completed"
+          ? {
+              initials: "SC",
+              name: "System Completed",
+            }
+          : undefined,
+    }));
 
     // Calculate gaps (key findings that are warnings/alerts)
     const gapsCount = keyFindingsItems.filter(
@@ -674,9 +709,9 @@ function buildCategoryData(
       icon: categoryConfig[category]?.icon,
       iconBgColor: categoryConfig[category]?.iconBgColor || "bg-gray-100",
       iconColor: categoryConfig[category]?.iconColor || "text-gray-600",
-      documentCount: documents.length || keyParams.length || 1,
+      documentCount: documents.length,
       gapsCount,
-      commentsCount: Math.min(keyFindingsItems.length, 5),
+      commentsCount: commentCounts[category] || 0,
       documents,
       keyParameters: keyParams.slice(0, 10), // Limit to 10 parameters
       keyFindings: keyFindingsItems.slice(0, 5), // Limit to 5 findings
@@ -699,6 +734,11 @@ export default function AssetHub() {
   const { risks, isLoading: risksLoading } = useRisks(numericProjectId);
   const { keyFindings, isLoading: findingsLoading } =
     useKeyFindings(numericProjectId);
+  const { commentCounts } = useCommentCounts(numericProjectId);
+
+  // Comment panel state
+  const [commentPanelOpen, setCommentPanelOpen] = useState(false);
+  const [commentCategory, setCommentCategory] = useState("");
 
   // Track which sections are expanded (first one expanded by default)
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
@@ -776,15 +816,19 @@ export default function AssetHub() {
     );
   }
 
-  // Build category data from all sources
+  // Build category data from all sources - only for categories with tagged files
   const categoryData = buildCategoryData(
     assets,
     clinicalHighlights,
     strategicHighlights,
     risks,
     keyFindings,
-    project.files?.map((f) => ({ filename: f.filename, status: f.status })) ||
-      []
+    project.files?.map((f) => ({
+      filename: f.filename,
+      status: f.status,
+      categories: f.categories,
+    })) || [],
+    commentCounts
   );
 
   const totalAssets =
@@ -793,8 +837,8 @@ export default function AssetHub() {
     strategicHighlights.length +
     risks.length;
 
-  const hasNoData =
-    totalAssets === 0 && (!project.files || project.files.length === 0);
+  // Only show empty state if no files at all
+  const hasNoData = !project.files || project.files.length === 0;
 
   return (
     <AppLayout projectName={project.name}>
@@ -808,6 +852,14 @@ export default function AssetHub() {
         pdfUrl={pdfUrl}
         initialPage={pdfPage}
         title={pdfTitle}
+      />
+
+      {/* Comment Panel */}
+      <CommentPanel
+        projectId={numericProjectId}
+        category={commentCategory}
+        open={commentPanelOpen}
+        onOpenChange={setCommentPanelOpen}
       />
 
       {/* Loading overlay for PDF fetch */}
@@ -852,8 +904,8 @@ export default function AssetHub() {
                   No assets yet
                 </h2>
                 <p className="text-gray-500 mb-6 max-w-md">
-                  Upload documents to start building your asset hub. Documents
-                  will be analyzed and organized by category automatically.
+                  Upload documents to start building your asset hub. Tag documents
+                  with categories to see them organized here.
                 </p>
                 <Button
                   className="gap-2 bg-blue-600 hover:bg-blue-700 text-white"
@@ -873,6 +925,14 @@ export default function AssetHub() {
                   isExpanded={expandedSections.has(data.category)}
                   onToggle={() => toggleSection(data.category)}
                   onSourceClick={handleSourceClick}
+                  onCommentClick={(category) => {
+                    setCommentCategory(category);
+                    setCommentPanelOpen(true);
+                  }}
+                  onDocumentCommentClick={(category) => {
+                    setCommentCategory(category);
+                    setCommentPanelOpen(true);
+                  }}
                 />
               ))}
             </div>

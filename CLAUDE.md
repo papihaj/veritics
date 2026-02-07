@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Pharma Diligence (Diligence Copilot) is an AI-powered biotech diligence platform for document analysis and extraction. Currently in prototype stage.
+Veritics is an AI-powered biotech diligence platform for document analysis and extraction. Currently in prototype stage.
 
 ## Tech Stack
 
@@ -112,24 +112,29 @@ data/
 ### API Endpoints
 
 **Auth** (`endpoints/auth.py`)
+
 - `POST /signup` - Create user account
 - `POST /login` - Login, returns Bearer token
 
 **Legacy files** (`endpoints/files.py`)
+
 - `POST /upload` - Upload document to S3, track in Supabase
 - `GET /files` - List current user's files
 
 **Projects – CRUD** (`endpoints/projects.py`)
+
 - `POST /projects` - Create a project
 - `GET /projects` - List user's projects (includes file counts)
 - `GET /projects/{id}` - Get project with its files
 
 **Projects – file management**
+
 - `POST /projects/{id}/files` - Upload file to project, starts background processing
 - `GET /projects/{id}/files/{file_id}/status` - Poll processing status (includes chunk count when done)
 - `DELETE /projects/{id}/files/{file_id}` - Delete file from S3, ChromaDB, and SQLite
 
 **Projects – analysis (RAG-backed)**
+
 - `GET /projects/{id}/molecule` - Drug/molecule extraction
 - `GET /projects/{id}/clinical_highlights` - Clinical trial highlights
 - `GET /projects/{id}/strategic_highlights` - Strategic business insights
@@ -138,18 +143,21 @@ data/
 - `GET /projects/{id}/assets` - Asset hub: all categories grouped
 
 **Projects – stubs (TODO)**
+
 - `GET /projects/{id}/market_potential`
 - `GET /projects/{id}/metrics`
 - `GET /projects/{id}/team_questions`
 - `POST /projects/{id}/ask`
 
 **Vector / chunk inspection** (`endpoints/files.py`)
+
 - `POST /search/vectors` - Semantic search with optional chunk-type filter
 - `GET /chunks` - Paginated chunk listing with optional type filter
 - `GET /chunks/{chunk_id}` - Single chunk detail
 - `GET /vector-stats` - Chunk counts by type + Chroma vector count
 
 **Health**
+
 - `GET /` - API running check
 - `GET /health` - Health status
 
@@ -162,7 +170,7 @@ All models defined in `db/schema.py`, backed by SQLite (`data/diligence.db`):
 - **Document**: id, filename, filepath, doc_type, category, upload_time, page_count, status
 - **Chunk**: id, document_id (FK→documents), project_id (FK→projects), chunk_index, chunk_type (text/table/key_finding), content, chunk_metadata (JSON), is_key_finding, chroma_id, embedding_model, created_at
 - **ProjectInsight**: id, project_id (FK→projects), category (clinical/regulatory/manufacturing/ip/commercial/strategic/risk/molecule), insight_type, title, content, importance (high/medium/low), extra_data (JSON), created_at, updated_at
-- **Extraction**: id, document_id, section, data (JSON), citations (JSON), extracted_at *(legacy)*
+- **Extraction**: id, document_id, section, data (JSON), citations (JSON), extracted_at _(legacy)_
 - **Supabase `files` table** (remote): user_id, filename, s3_key
 
 ## Environment Variables
@@ -170,21 +178,26 @@ All models defined in `db/schema.py`, backed by SQLite (`data/diligence.db`):
 Copy `.env.template` to `.env`. All variables are read centrally in `app/core/config.py`.
 
 **Auth**
+
 - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
 
 **S3 storage**
+
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_BUCKET_NAME`
 
 **LLM**
+
 - `HUGGINGFACE_API_TOKEN` - HuggingFace Inference API token
 - `LLM_PROVIDER` - `local` (Ollama) or `huggingface` (default: `local`)
 - `LLM_MODEL` - Model name for Ollama (default: `llama3.1`)
 
 **Embeddings**
+
 - `EMBEDDING_PROVIDER` - `huggingface` (default), `openai`, or `local`
 - `EMBEDDING_MODEL` - Sentence-Transformers model (default: `sentence-transformers/all-MiniLM-L6-v2`)
 
 **ChromaDB**
+
 - `CHROMA_COLLECTION_NAME` - Vector collection name (default: `pharma_chunks`)
 
 ## Development Notes
