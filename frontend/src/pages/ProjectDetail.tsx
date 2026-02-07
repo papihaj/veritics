@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { TopBar } from "@/components/layout/TopBar";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -174,20 +174,35 @@ function FileTableRow({
   onCategoriesUpdate: () => void;
 }) {
   const [isUpdatingCategories, setIsUpdatingCategories] = useState(false);
-  const { fileStatus } = useFileStatus(
+  const [extracting, setExtracting] = useState(false);
+
+  // Enable polling when file is processing OR when we just triggered extraction
+  const shouldPoll = file.status === "pending" || file.status === "processing" || extracting;
+  const { fileStatus, refetch: refetchStatus } = useFileStatus(
     projectId,
     file.id,
-    file.status === "pending" || file.status === "processing"
+    shouldPoll
   );
 
   const currentStatus = fileStatus?.status ?? file.status;
   const currentFile = fileStatus ?? file;
   const categories = (fileStatus?.categories ?? file.categories ?? []) as DocumentCategory[];
 
+  // Stop local extracting flag once backend confirms completed/failed
+  useEffect(() => {
+    if (extracting && currentStatus !== "processing" && currentStatus !== "pending") {
+      setExtracting(false);
+      onCategoriesUpdate(); // Refresh project data to pick up new insights
+    }
+  }, [extracting, currentStatus]);
+
   const handleUpdateCategories = async (newCategories: DocumentCategory[]) => {
     setIsUpdatingCategories(true);
     try {
-      await projectsApi.updateFileCategories(projectId, file.id, newCategories);
+      const result = await projectsApi.updateFileCategories(projectId, file.id, newCategories);
+      if (result.status === "processing") {
+        setExtracting(true);
+      }
       onCategoriesUpdate();
     } catch (error) {
       console.error("Failed to update categories:", error);
@@ -303,6 +318,17 @@ function DocumentsTable({
   );
 }
 
+const SECTION_COLORS: Record<string, { bg: string; text: string; border: string }> = {
+  clinical: { bg: "bg-purple-50", text: "text-purple-700", border: "border-purple-200" },
+  regulatory: { bg: "bg-blue-50", text: "text-blue-700", border: "border-blue-200" },
+  manufacturing: { bg: "bg-orange-50", text: "text-orange-700", border: "border-orange-200" },
+  ip: { bg: "bg-cyan-50", text: "text-cyan-700", border: "border-cyan-200" },
+  commercial: { bg: "bg-pink-50", text: "text-pink-700", border: "border-pink-200" },
+  strategic: { bg: "bg-green-50", text: "text-green-700", border: "border-green-200" },
+  risk: { bg: "bg-red-50", text: "text-red-700", border: "border-red-200" },
+  benchmark: { bg: "bg-indigo-50", text: "text-indigo-700", border: "border-indigo-200" },
+};
+
 function KeyFindingsSection({ projectId }: { projectId: number }) {
   const { keyFindings, isLoading } = useKeyFindings(projectId);
 
@@ -325,29 +351,79 @@ function KeyFindingsSection({ projectId }: { projectId: number }) {
   }
 
   return (
-    <div className="space-y-4">
-      {keyFindings.map((finding) => (
-        <div
-          key={finding.id}
-          className="p-4 rounded-lg bg-primary/5 border border-primary/20"
-        >
-          <div className="flex items-start gap-3">
-            <Lightbulb className="w-5 h-5 text-primary mt-0.5 flex-shrink-0" />
-            <div className="flex-1">
-              {finding.section_heading && (
-                <p className="text-sm font-medium text-primary mb-1">
-                  {finding.section_heading}
-                </p>
-              )}
-              <p className="text-sm">{finding.content}</p>
-              <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
-                {finding.source && <span>Source: {finding.source}</span>}
-                {finding.page && <span>Page {finding.page}</span>}
+    <div className="space-y-3">
+      {keyFindings.map((finding) => {
+        const category = finding.category || "";
+        const colors = SECTION_COLORS[category] || { bg: "bg-primary/5", text: "text-primary", border: "border-primary/20" };
+        return (
+          <div
+            key={finding.id}
+            className={`p-4 rounded-lg ${colors.bg} border ${colors.border}`}
+          >
+            <div className="flex items-start gap-3">
+              <Lightbulb className={`w-5 h-5 ${colors.text} mt-0.5 flex-shrink-0`} />
+              <div className="flex-1">
+                {finding.section_heading && (
+                  <span className={`inline-block text-xs font-semibold ${colors.text} px-2 py-0.5 rounded mb-1.5`}>
+                    {finding.section_heading}
+                  </span>
+                )}
+                <p className="text-sm text-gray-800">{finding.content}</p>
+                <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
+                  {finding.source && <span>Source: {finding.source}</span>}
+                  {finding.page && <span>Page {finding.page}</span>}
+                </div>
               </div>
             </div>
           </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const PROCESSING_MESSAGES = [
+  "Analyzing your documents... this may take a minute or two.",
+  "Grab a coffee -- our AI is reading the fine print so you don't have to.",
+  "Did you know? The average FDA review takes 12 months. We're a bit faster.",
+  "Extracting insights... even our LLM needs a moment to digest 200-page PDFs.",
+  "Still crunching... unlike clinical trials, this won't take years.",
+  "Almost there... cross-referencing molecules, patents, and regulatory data.",
+];
+
+function ProcessingToast({ files }: { files: ProjectFile[] }) {
+  const [messageIndex, setMessageIndex] = useState(0);
+  const isProcessing = files.some(
+    (f) => f.status === "pending" || f.status === "processing"
+  );
+
+  useEffect(() => {
+    if (!isProcessing) return;
+    // Pick a random starting message
+    setMessageIndex(Math.floor(Math.random() * PROCESSING_MESSAGES.length));
+
+    const interval = setInterval(() => {
+      setMessageIndex((prev) => (prev + 1) % PROCESSING_MESSAGES.length);
+    }, 30_000);
+
+    return () => clearInterval(interval);
+  }, [isProcessing]);
+
+  if (!isProcessing) return null;
+
+  return (
+    <div className="fixed bottom-6 right-6 z-50 max-w-sm animate-slide-up">
+      <div className="bg-white border border-gray-200 rounded-xl shadow-lg p-4 flex items-start gap-3">
+        <div className="mt-0.5">
+          <Loader2 className="w-5 h-5 animate-spin text-primary" />
         </div>
-      ))}
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-gray-900">Processing Documents</p>
+          <p className="text-xs text-gray-500 mt-1 transition-all duration-500">
+            {PROCESSING_MESSAGES[messageIndex]}
+          </p>
+        </div>
+      </div>
     </div>
   );
 }
@@ -520,6 +596,8 @@ export default function ProjectDetail() {
           </GlassCard>
         </div>
       </main>
+
+      <ProcessingToast files={project.files} />
     </div>
   );
 }

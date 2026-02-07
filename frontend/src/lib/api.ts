@@ -279,6 +279,7 @@ export interface KeyFinding {
   section_heading: string | null;
   page: number | null;
   source: string | null;
+  category?: string;
 }
 
 export interface MoleculeData {
@@ -384,6 +385,108 @@ export interface CreateCommentRequest {
   parent_id?: number;
 }
 
+// Benchmark types
+export interface PubMedArticle {
+  pmid: string;
+  title: string;
+  authors: string[];
+  journal: string;
+  year: string;
+  abstract: string;
+  mesh_terms: string[];
+  doi: string;
+}
+
+export interface ClinicalTrialEntry {
+  nct_id: string;
+  title: string;
+  phase: string;
+  status: string;
+  enrollment: number | null;
+  primary_outcome: string;
+  sponsor: string;
+}
+
+export interface BenchmarkData {
+  status: string;
+  pubmed_articles: PubMedArticle[];
+  clinical_trials: ClinicalTrialEntry[];
+  molecule_context: {
+    name?: string;
+    indication?: string;
+    mechanism?: string;
+    phase?: string;
+    target?: string;
+  } | null;
+}
+
+export interface RiskByArea {
+  area: string;
+  score: number;
+}
+
+export interface DecisionMetrics {
+  status: string;
+  risk_score: number | null;
+  regulatory_readiness: number | null;
+  data_completeness: number | null;
+  risk_by_area: RiskByArea[];
+}
+
+// Decision Support types
+export interface POSDriver {
+  description: string;
+  lr: number;
+  source_insight_id?: number | null;
+}
+
+export interface POSData {
+  overall_pos: number;
+  phase_pos: Record<string, number>;
+  base_rate: number;
+  positive_drivers: POSDriver[];
+  negative_drivers: POSDriver[];
+}
+
+export interface RiskDimensionScore {
+  dimension: string;
+  score: number;
+  confidence: number;
+  top_drivers: Array<{ description: string; strength: number; source_insight_id: number }>;
+}
+
+export interface PhaseComparison {
+  phase: string;
+  project_rate: number;
+  industry_benchmark: number;
+}
+
+export interface DecisionSummary {
+  headline: string;
+  recommendation: string;
+  top_positive: string[];
+  top_negative: string[];
+}
+
+export interface DecisionSupportOverrides {
+  efficacy_confidence?: number;
+  safety_confidence?: number;
+  regulatory_confidence?: number;
+  commercial_confidence?: number;
+}
+
+export interface DecisionSupportData {
+  status: string;
+  probability_of_success: POSData | null;
+  risk_scores: RiskDimensionScore[] | null;
+  overall_risk_score: number | null;
+  regulatory_readiness: number | null;
+  regulatory_milestones: Record<string, boolean> | null;
+  data_completeness: number | null;
+  decision_summary: DecisionSummary | null;
+  phase_comparison: PhaseComparison[] | null;
+}
+
 // Projects API
 export const projectsApi = {
   async create(data: CreateProjectRequest): Promise<Project> {
@@ -452,7 +555,7 @@ export const projectsApi = {
     projectId: number,
     fileId: number,
     categories: DocumentCategory[]
-  ): Promise<{ file_id: number; categories: DocumentCategory[]; message: string }> {
+  ): Promise<{ file_id: number; categories: DocumentCategory[]; status: string; message: string }> {
     const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/categories`, {
       method: 'PATCH',
       body: JSON.stringify(categories),
@@ -551,6 +654,32 @@ export const projectsApi = {
 
   async getCommentCounts(projectId: number): Promise<{ counts: Record<string, number> }> {
     const response = await fetchWithAuth(`/projects/${projectId}/comments/counts`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getBenchmarks(projectId: number): Promise<BenchmarkData> {
+    const response = await fetchWithAuth(`/projects/${projectId}/benchmarks`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getDecisionMetrics(projectId: number): Promise<DecisionMetrics> {
+    const response = await fetchWithAuth(`/projects/${projectId}/decision_metrics`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getDecisionSupport(projectId: number, overrides?: DecisionSupportOverrides): Promise<DecisionSupportData> {
+    const params = new URLSearchParams();
+    if (overrides) {
+      params.set('overrides', JSON.stringify(overrides));
+    }
+    const qs = params.toString();
+    const response = await fetchWithAuth(`/projects/${projectId}/decision_support${qs ? `?${qs}` : ''}`, {
       method: 'GET',
     });
     return response.json();

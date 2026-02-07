@@ -8,7 +8,13 @@ from starlette.concurrency import run_in_threadpool
 from app.api.deps import get_current_user, get_db
 from app.extraction.pipeline import process_document_async, process_insights_async
 from app.schemas import AskQuestionRequest, CommentCreate, ProjectCreate, ProjectUpdate
-from app.services import comment_service, project_service, rag_service
+from app.services import (
+    benchmark_service,
+    comment_service,
+    decision_engine,
+    project_service,
+    rag_service,
+)
 from app.services.s3_service import upload_file as s3_upload
 
 router = APIRouter()
@@ -226,9 +232,17 @@ async def update_file_categories(
         categories = [c for c in categories if c in valid_categories]
 
         project_file.categories = categories
+
+        # If file is already processed and has categories, kick off insights extraction
+        will_extract = (
+            categories and project_file.status == "completed" and project_file.document_id
+        )
+        if will_extract:
+            project_file.status = "processing"
+
         db.commit()
 
-        if categories and project_file.status == "completed" and project_file.document_id:
+        if will_extract:
             background_tasks.add_task(
                 process_insights_async,
                 project_file_id=project_file.id,
@@ -238,6 +252,7 @@ async def update_file_categories(
         return {
             "file_id": file_id,
             "categories": categories,
+            "status": project_file.status,
             "message": "Categories updated successfully",
         }
     except HTTPException:
@@ -545,6 +560,74 @@ async def get_comment_counts(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch comment counts: {str(e)}")
+
+
+# ── Benchmarking & Decision Metrics ────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/benchmarks")
+async def get_benchmarks(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """NCBI competitive benchmarking data for a project."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        result = await benchmark_service.get_competitive_benchmarks(db, project_id)
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch benchmarks: {str(e)}")
+
+
+@router.get("/projects/{project_id}/decision_metrics")
+async def get_decision_metrics(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Computed decision support metrics from project insights."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        result = await run_in_threadpool(benchmark_service.get_decision_metrics, db, project_id)
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch decision metrics: {str(e)}")
+
+
+@router.get("/projects/{project_id}/decision_support")
+async def get_decision_support(
+    project_id: int,
+    overrides: str | None = None,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Unified decision support: Bayesian POS, risk scores, regulatory readiness, explainability."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        parsed_overrides = None
+        if overrides:
+            try:
+                parsed_overrides = json.loads(overrides)
+            except json.JSONDecodeError:
+                raise HTTPException(status_code=400, detail="Invalid overrides JSON")
+
+        result = await run_in_threadpool(
+            decision_engine.get_decision_support, db, project_id, parsed_overrides
+        )
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to compute decision support: {str(e)}")
 
 
 # ── Stub / TODO endpoints ──────────────────────────────────────────────────

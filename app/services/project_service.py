@@ -283,6 +283,16 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
     if not project_file:
         return None
 
+    # Prevent deletion while background processing is active (ChromaDB segfault risk)
+    if project_file.status in ("pending", "processing"):
+        logger.warning(
+            f"Skipping ChromaDB cleanup for file {file_id} (status={project_file.status})"
+        )
+        # Mark as failed so background task stops, then delete DB records only
+        project_file.status = "failed"
+        project_file.error_message = "Deleted by user during processing"
+        db.commit()
+
     # S3
     try:
         s3_delete(project_file.s3_key)
@@ -293,13 +303,15 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
     db.query(Comment).filter(Comment.file_id == file_id).delete()
 
     # ChromaDB + SQLite chunks / document
-    if project_file.document_id:
+    if project_file.document_id and project_file.status not in ("pending", "processing"):
         try:
-            chroma = get_chroma_client()
             chunks = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).all()
             chroma_ids = [c.chroma_id for c in chunks if c.chroma_id]
             if chroma_ids:
-                chroma.delete_chunks(chroma_ids)
+                chroma = get_chroma_client()
+                # Batch deletes to avoid SQLite variable limits
+                for i in range(0, len(chroma_ids), 100):
+                    chroma.delete_chunks(chroma_ids[i : i + 100])
         except Exception as e:
             logger.warning(f"Failed to delete from ChromaDB: {e}")
 

@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -38,6 +39,10 @@ ASSET_CATEGORY_INFO = {
     "risk": {
         "name": "Risk Analysis",
         "description": "Identified risks, concerns, and mitigation strategies",
+    },
+    "competitive": {
+        "name": "Competitive Analysis",
+        "description": "Competitive landscape from NCBI PubMed and ClinicalTrials.gov benchmarks",
     },
 }
 
@@ -101,6 +106,20 @@ def _search_chunks(
 
     all_chunks.sort(key=lambda x: x["distance"])
     return all_chunks
+
+
+_COMPETITIVE_KEYWORDS = re.compile(
+    r"\b(competitor|competitive landscape|market share|competing|rival|"
+    r"differentiation|market positioning|vs\b|versus|compared to other|"
+    r"other (?:drugs|therapies|treatments|companies)|landscape analysis)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_competitive_content(title: str | None, content: str | None) -> bool:
+    """Return True if the insight text is primarily about competitive analysis."""
+    text = f"{title or ''} {content or ''}"
+    return bool(_COMPETITIVE_KEYWORDS.search(text))
 
 
 def _filter_stored_insights(insights: list[ProjectInsight]) -> list[ProjectInsight]:
@@ -247,48 +266,141 @@ def _build_citations(chunks: list[dict[str, Any]], limit: int = 5) -> list[dict[
 # Public API – one function per analysis endpoint
 # ---------------------------------------------------------------------------
 def get_key_findings(db: Session, project_id: int) -> tuple[list[dict[str, Any]], str]:
-    """Return key findings for a project.
+    """Return one major finding per section for a project.
 
-    Only returns findings from files that have been tagged with at least one category.
+    Pulls the top finding from each insight category that matches the file tags
+    (e.g. Clinical tag → clinical insights), plus competitive analysis from
+    benchmark data.  Falls back to key_finding insights for categories that
+    have tagged files but no category-specific insights.
     """
     status = _get_project_insight_status(db, project_id)
     if status != "ready":
         return [], status
 
-    # Get filenames that have tags - only show findings from tagged files
     tagged_filenames = _get_tagged_filenames(db, project_id)
     if not tagged_filenames:
         return [], "ready"
 
-    # Check for pre-computed key finding insights
-    insights = (
+    # Only show sections that correspond to actual file tags
+    tagged_categories = _get_project_tagged_categories(db, project_id)
+
+    # Map internal category keys to display labels
+    section_categories = [
+        ("clinical", "Clinical"),
+        ("regulatory", "Regulatory"),
+        ("manufacturing", "Manufacturing / CMC"),
+        ("ip", "Intellectual Property"),
+        ("commercial", "Commercial"),
+        ("strategic", "Strategic"),
+        ("risk", "Risk / Toxicology"),
+    ]
+
+    results: list[dict[str, Any]] = []
+    covered_sections: set[str] = set()
+
+    for cat_key, cat_label in section_categories:
+        # Only include categories that have at least one tagged file
+        if cat_key not in tagged_categories:
+            continue
+
+        insight = (
+            db.query(ProjectInsight)
+            .filter(
+                ProjectInsight.project_id == project_id,
+                ProjectInsight.category == cat_key,
+            )
+            .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
+            .first()
+        )
+        if not insight or not insight.content:
+            continue
+        source = (insight.extra_data or {}).get("source")
+        if source and source not in tagged_filenames:
+            continue
+        covered_sections.add(cat_key)
+        results.append({
+            "id": insight.id,
+            "content": insight.content,
+            "section_heading": cat_label,
+            "chunk_type": "text",
+            "page": (insight.extra_data or {}).get("start_page"),
+            "source": source,
+            "source_excerpt": "",
+            "category": cat_key,
+        })
+
+    # Fall back to key_finding insights for tagged categories with no
+    # category-specific insights (e.g. extraction returned nothing)
+    missing_categories = tagged_categories - covered_sections
+    if missing_categories:
+        kf_insights = (
+            db.query(ProjectInsight)
+            .filter(
+                ProjectInsight.project_id == project_id,
+                ProjectInsight.category == "key_finding",
+            )
+            .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
+            .all()
+        )
+        # Try to match key_finding insights to missing categories by section heading
+        cat_label_map = dict(section_categories)
+        for cat_key in missing_categories:
+            cat_label = cat_label_map.get(cat_key)
+            if not cat_label:
+                continue
+            for kf in kf_insights:
+                if not kf.content:
+                    continue
+                source = (kf.extra_data or {}).get("source")
+                if source and source not in tagged_filenames:
+                    continue
+                results.append({
+                    "id": kf.id,
+                    "content": kf.content,
+                    "section_heading": cat_label,
+                    "chunk_type": "text",
+                    "page": (kf.extra_data or {}).get("page"),
+                    "source": source,
+                    "source_excerpt": "",
+                    "category": cat_key,
+                })
+                break  # One finding per section
+
+    # Add competitive analysis finding from benchmark insights
+    benchmark_insight = (
         db.query(ProjectInsight)
         .filter(
             ProjectInsight.project_id == project_id,
-            ProjectInsight.category == "key_finding",
+            ProjectInsight.category == "benchmark",
         )
-        .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
-        .all()
+        .first()
     )
+    if benchmark_insight and benchmark_insight.extra_data:
+        extra = benchmark_insight.extra_data
+        # Build a summary from benchmark data
+        n_articles = len(extra.get("pubmed_articles", []))
+        n_trials = len(extra.get("clinical_trials", []))
+        mol_ctx = extra.get("molecule_context") or {}
+        indication = mol_ctx.get("indication", "the target indication")
+        summary_parts = []
+        if n_articles:
+            summary_parts.append(f"{n_articles} related PubMed publications found")
+        if n_trials:
+            summary_parts.append(f"{n_trials} active/completed clinical trials identified")
+        if summary_parts:
+            content = f"Competitive landscape for {indication}: " + "; ".join(summary_parts) + "."
+            results.append({
+                "id": benchmark_insight.id,
+                "content": content,
+                "section_heading": "Competitive Analysis",
+                "chunk_type": "text",
+                "page": None,
+                "source": None,
+                "source_excerpt": "",
+                "category": "benchmark",
+            })
 
-    if insights:
-        # Filter to only include findings from tagged files
-        filtered_results = []
-        for ins in insights:
-            source = (ins.extra_data or {}).get("source")
-            if source and source in tagged_filenames:
-                filtered_results.append({
-                    "id": ins.id,
-                    "content": ins.content,
-                    "chunk_type": (ins.extra_data or {}).get("chunk_type", "text"),
-                    "section_heading": ins.title or (ins.extra_data or {}).get("section_heading"),
-                    "page": (ins.extra_data or {}).get("page"),
-                    "source": source,
-                    "source_excerpt": (ins.extra_data or {}).get("source_excerpt", ""),
-                })
-        return filtered_results, "ready"
-
-    return [], "ready"
+    return results, "ready"
 
 
 def get_risks(db: Session, project_id: int) -> tuple[list[dict[str, Any]], str]:
@@ -416,6 +528,8 @@ def get_clinical_highlights(
     )
 
     insights = _filter_stored_insights(insights)
+    # Exclude competitive-themed insights that were mis-categorised as clinical
+    insights = [ins for ins in insights if not _is_competitive_content(ins.title, ins.content)]
     if insights:
         return (
             [
@@ -531,9 +645,12 @@ def get_asset_sections(
     insights = _filter_stored_insights(insights)
 
     # Group by category
-    category_items = {}
+    category_items: dict[str, list[dict[str, Any]]] = {}
     for ins in insights:
         cat = ins.category
+        # Reclassify competitive-themed insights out of clinical
+        if cat == "clinical" and _is_competitive_content(ins.title, ins.content):
+            cat = "competitive"
         if cat not in category_items:
             category_items[cat] = []
 
@@ -549,6 +666,82 @@ def get_asset_sections(
                 "tags": metadata.get("tags", []),
             }
         )
+
+    # Fall back to key_finding insights for tagged categories with no
+    # category-specific insights
+    missing = [c for c in categories_to_query if c not in category_items]
+    if missing:
+        kf_insights = (
+            db.query(ProjectInsight)
+            .filter(
+                ProjectInsight.project_id == project_id,
+                ProjectInsight.category == "key_finding",
+            )
+            .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
+            .all()
+        )
+        kf_insights = _filter_stored_insights(kf_insights)
+        tagged_filenames = _get_tagged_filenames(db, project_id)
+        for cat_key in missing:
+            items_for_cat = []
+            for kf in kf_insights:
+                source = (kf.extra_data or {}).get("source")
+                if source and source not in tagged_filenames:
+                    continue
+                items_for_cat.append({
+                    "id": kf.id,
+                    "title": kf.title or "Key Finding",
+                    "content": kf.content,
+                    "source": source,
+                    "page": (kf.extra_data or {}).get("page"),
+                    "importance": kf.importance or "medium",
+                    "tags": [],
+                })
+            if items_for_cat:
+                category_items[cat_key] = items_for_cat
+
+    # Add competitive analysis from benchmark insights
+    benchmark_insight = (
+        db.query(ProjectInsight)
+        .filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "benchmark",
+        )
+        .first()
+    )
+    if benchmark_insight and benchmark_insight.extra_data:
+        extra = benchmark_insight.extra_data
+        competitive_items = []
+
+        # Add PubMed articles as items
+        for article in extra.get("pubmed_articles", [])[:10]:
+            competitive_items.append({
+                "id": f"pubmed-{article.get('pmid', '')}",
+                "title": article.get("title", "PubMed Article"),
+                "content": article.get("abstract", "No abstract available."),
+                "source": article.get("journal", "PubMed"),
+                "page": None,
+                "importance": "medium",
+                "tags": ["PubMed", str(article.get("year", ""))],
+            })
+
+        # Add clinical trials as items
+        for trial in extra.get("clinical_trials", [])[:10]:
+            status = (trial.get("status") or "").replace("_", " ").title()
+            competitive_items.append({
+                "id": f"trial-{trial.get('nct_id', '')}",
+                "title": f"{trial.get('nct_id', '')} — {trial.get('title', 'Clinical Trial')}",
+                "content": f"Phase: {trial.get('phase', 'N/A')}. Status: {status}. "
+                           f"Sponsor: {trial.get('sponsor', 'N/A')}. "
+                           f"Enrollment: {trial.get('enrollment', 'N/A')}.",
+                "source": "ClinicalTrials.gov",
+                "page": None,
+                "importance": "medium",
+                "tags": ["ClinicalTrials.gov", trial.get("phase", "")],
+            })
+
+        if competitive_items:
+            category_items["competitive"] = competitive_items
 
     return (
         [
