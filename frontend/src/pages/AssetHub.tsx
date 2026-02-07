@@ -124,6 +124,11 @@ const categoryConfig: Record<
     iconBgColor: "bg-red-100",
     iconColor: "text-red-600",
   },
+  "Competitive Analysis": {
+    icon: <TrendingUp className="w-5 h-5" />,
+    iconBgColor: "bg-indigo-100",
+    iconColor: "text-indigo-600",
+  },
 };
 
 function StatusBadge({ status }: { status: Document["status"] }) {
@@ -583,6 +588,8 @@ function buildCategoryData(
     ip: "Intellectual Property",
     Commercial: "Commercial",
     commercial: "Commercial",
+    "Competitive Analysis": "Competitive Analysis",
+    competitive: "Competitive Analysis",
   };
 
   // Show ALL categories, but only populate data for tagged ones
@@ -592,6 +599,7 @@ function buildCategoryData(
     "Manufacturing (CMC)",
     "Intellectual Property",
     "Commercial",
+    "Competitive Analysis",
   ];
 
   // Create a map of asset sections by normalized category name
@@ -621,7 +629,8 @@ function buildCategoryData(
   // Build the category data for ALL categories
   return categoriesToShow.map((category) => {
     // Check if this category has any tagged files
-    const isTagged = taggedCategories.has(category);
+    // Competitive Analysis doesn't need file tags — it comes from benchmark data
+    const isTagged = taggedCategories.has(category) || category === "Competitive Analysis";
 
     // Only get asset data if the category is tagged
     const section = isTagged ? assetMap.get(category) : undefined;

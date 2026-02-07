@@ -279,6 +279,7 @@ export interface KeyFinding {
   section_heading: string | null;
   page: number | null;
   source: string | null;
+  category?: string;
 }
 
 export interface MoleculeData {

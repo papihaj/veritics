@@ -303,6 +303,17 @@ function DocumentsTable({
   );
 }
 
+const SECTION_COLORS: Record<string, { bg: string; text: string; border: string }> = {
+  clinical: { bg: "bg-purple-50", text: "text-purple-700", border: "border-purple-200" },
+  regulatory: { bg: "bg-blue-50", text: "text-blue-700", border: "border-blue-200" },
+  manufacturing: { bg: "bg-orange-50", text: "text-orange-700", border: "border-orange-200" },
+  ip: { bg: "bg-cyan-50", text: "text-cyan-700", border: "border-cyan-200" },
+  commercial: { bg: "bg-pink-50", text: "text-pink-700", border: "border-pink-200" },
+  strategic: { bg: "bg-green-50", text: "text-green-700", border: "border-green-200" },
+  risk: { bg: "bg-red-50", text: "text-red-700", border: "border-red-200" },
+  benchmark: { bg: "bg-indigo-50", text: "text-indigo-700", border: "border-indigo-200" },
+};
+
 function KeyFindingsSection({ projectId }: { projectId: number }) {
   const { keyFindings, isLoading } = useKeyFindings(projectId);
 
@@ -325,29 +336,33 @@ function KeyFindingsSection({ projectId }: { projectId: number }) {
   }
 
   return (
-    <div className="space-y-4">
-      {keyFindings.map((finding) => (
-        <div
-          key={finding.id}
-          className="p-4 rounded-lg bg-primary/5 border border-primary/20"
-        >
-          <div className="flex items-start gap-3">
-            <Lightbulb className="w-5 h-5 text-primary mt-0.5 flex-shrink-0" />
-            <div className="flex-1">
-              {finding.section_heading && (
-                <p className="text-sm font-medium text-primary mb-1">
-                  {finding.section_heading}
-                </p>
-              )}
-              <p className="text-sm">{finding.content}</p>
-              <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
-                {finding.source && <span>Source: {finding.source}</span>}
-                {finding.page && <span>Page {finding.page}</span>}
+    <div className="space-y-3">
+      {keyFindings.map((finding) => {
+        const category = finding.category || "";
+        const colors = SECTION_COLORS[category] || { bg: "bg-primary/5", text: "text-primary", border: "border-primary/20" };
+        return (
+          <div
+            key={finding.id}
+            className={`p-4 rounded-lg ${colors.bg} border ${colors.border}`}
+          >
+            <div className="flex items-start gap-3">
+              <Lightbulb className={`w-5 h-5 ${colors.text} mt-0.5 flex-shrink-0`} />
+              <div className="flex-1">
+                {finding.section_heading && (
+                  <span className={`inline-block text-xs font-semibold ${colors.text} px-2 py-0.5 rounded mb-1.5`}>
+                    {finding.section_heading}
+                  </span>
+                )}
+                <p className="text-sm text-gray-800">{finding.content}</p>
+                <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
+                  {finding.source && <span>Source: {finding.source}</span>}
+                  {finding.page && <span>Page {finding.page}</span>}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
