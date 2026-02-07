@@ -92,9 +92,9 @@ def filter_grounded_items(
     Each item is expected to include:
     - source_chunk_ids: list of chunk ids used
     - evidence_quotes: list of verbatim quotes from the document excerpts
-    
-    If strict_quote_matching is False, items with valid chunk IDs but 
-    missing/invalid quotes will still pass (useful for clinical data from 
+
+    If strict_quote_matching is False, items with valid chunk IDs but
+    missing/invalid quotes will still pass (useful for clinical data from
     the source document where we trust the LLM extraction).
     """
     if not items:
@@ -121,7 +121,7 @@ def filter_grounded_items(
         chunk_contents = [
             chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup
         ]
-        
+
         # Check evidence quotes (skip if non-strict and quotes fail)
         if strict_quote_matching and not evidence_quotes_supported(evidence_quotes, chunk_contents):
             continue

@@ -506,12 +506,10 @@ class DocumentProcessor:
                     # Get items from extracted data
                     items = extracted_data.get(config["result_key"], [])
                     logger.info(f"[{category}] LLM returned {len(items)} raw items")
-                    
                     require_credible = category in ("commercial", "strategic")
                     # Use strict quote matching only for categories that need source verification
                     # Clinical, regulatory, manufacturing, IP, risk are from the source document
                     strict_quotes = category in ("commercial", "strategic")
-                    
                     items = filter_grounded_items(
                         items,
                         top_chunks,
@@ -616,10 +614,14 @@ class DocumentProcessor:
                 logger.info("[Step 1/6] Download complete")
 
                 # Step 2: Parse with Docling
-                logger.info(f"[Step 2/6] Parsing document with Docling (this may take several minutes for large PDFs on CPU)...")
+                logger.info(
+                    "[Step 2/6] Parsing document with Docling (this may take several minutes for large PDFs on CPU)..."
+                )
                 try:
                     structured_doc = self.parse_document(temp_path)
-                    logger.info(f"[Step 2/6] Parsing complete - {structured_doc.get('metadata', {}).get('page_count', 'unknown')} pages")
+                    logger.info(
+                        f"[Step 2/6] Parsing complete - {structured_doc.get('metadata', {}).get('page_count', 'unknown')} pages"
+                    )
                 except Exception as e:
                     self._update_file_status(
                         db, project_file_id, "failed", f"Parsing failed: {str(e)}"
@@ -627,10 +629,12 @@ class DocumentProcessor:
                     return {"success": False, "error": f"Document parsing failed: {str(e)}"}
 
                 # Step 3: Chunk the document
-                logger.info(f"[Step 3/6] Chunking document...")
+                logger.info("[Step 3/6] Chunking document...")
                 try:
                     chunked_data = self.chunk_document(structured_doc)
-                    logger.info(f"[Step 3/6] Chunking complete - {len(chunked_data.get('chunks', []))} chunks created")
+                    logger.info(
+                        f"[Step 3/6] Chunking complete - {len(chunked_data.get('chunks', []))} chunks created"
+                    )
                 except Exception as e:
                     self._update_file_status(
                         db, project_file_id, "failed", f"Chunking failed: {str(e)}"
@@ -656,7 +660,7 @@ class DocumentProcessor:
                 logger.info(f"[Step 4/6] Document record created (id={doc.id})")
 
                 # Step 5: Vectorize and store
-                logger.info(f"[Step 5/6] Generating embeddings and storing in vector DB...")
+                logger.info("[Step 5/6] Generating embeddings and storing in vector DB...")
                 try:
                     chunk_count = self.vectorize_and_store(
                         chunked_data,
@@ -674,7 +678,9 @@ class DocumentProcessor:
                 # Step 6: Extract insights using LLM
                 insights_count = {}
                 try:
-                    logger.info(f"[Step 6/6] Extracting insights with LLM (this may take a while)...")
+                    logger.info(
+                        "[Step 6/6] Extracting insights with LLM (this may take a while)..."
+                    )
                     insights_count = self.extract_insights(project_id, project_file.filename)
                     logger.info(f"[Step 6/6] LLM extraction complete: {insights_count}")
                 except Exception as e:
@@ -712,7 +718,9 @@ def process_document_async(project_file_id: int, project_id: int):
     Function to be called from FastAPI BackgroundTasks.
     Processes a document through the full pipeline.
     """
-    logger.info(f"Starting document processing for project_file_id={project_file_id}, project_id={project_id}")
+    logger.info(
+        f"Starting document processing for project_file_id={project_file_id}, project_id={project_id}"
+    )
     try:
         processor = DocumentProcessor()
         result = processor.process_file(project_file_id, project_id)

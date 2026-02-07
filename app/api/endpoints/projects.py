@@ -457,9 +457,9 @@ async def ask_question(
     def event_stream():
         chunk_size = 220
         for i in range(0, len(answer), chunk_size):
-            yield f"data: {json.dumps({'type': 'chunk', 'content': answer[i:i + chunk_size]})}\n\n"
+            yield f"data: {json.dumps({'type': 'chunk', 'content': answer[i : i + chunk_size]})}\n\n"
 
         yield f"data: {json.dumps({'type': 'citations', 'citations': citations})}\n\n"
-        yield "data: {\"type\": \"done\"}\n\n"
+        yield 'data: {"type": "done"}\n\n'
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

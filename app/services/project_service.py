@@ -215,7 +215,7 @@ def create_project_file(db: Session, project_id: int, filename: str, s3_key: str
 
 def get_file_status(db: Session, project_id: int, file_id: int):
     """Get processing status for a file. Returns None if not found.
-    
+
     Also checks for stale files that have been processing for too long
     and marks them as failed to prevent infinite polling.
     """
@@ -314,11 +314,7 @@ def delete_project(db: Session, project_id: int, user_id: str):
     - The project itself
     Returns None if project doesn't exist or user doesn't own it.
     """
-    project = (
-        db.query(Project)
-        .filter(Project.id == project_id, Project.user_id == user_id)
-        .first()
-    )
+    project = db.query(Project).filter(Project.id == project_id, Project.user_id == user_id).first()
 
     if not project:
         return None

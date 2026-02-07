@@ -2,7 +2,7 @@
 
 import os
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 # Set mock env vars before any imports
 os.environ["SUPABASE_URL"] = "https://test.supabase.co"
@@ -15,5 +15,3 @@ os.environ["HUGGINGFACE_API_TOKEN"] = "test-token"
 
 # Mock external modules before they're imported
 sys.modules["supabase"] = MagicMock()
-sys.modules["boto3"] = MagicMock()
-sys.modules["huggingface_hub"] = MagicMock()

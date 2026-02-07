@@ -138,9 +138,7 @@ def _matches_section(section: str, section_heading: str | None) -> bool:
     return any(keyword in normalized_heading for keyword in keywords)
 
 
-def _filter_chunks_by_section(
-    chunks: list[dict[str, Any]], section: str
-) -> list[dict[str, Any]]:
+def _filter_chunks_by_section(chunks: list[dict[str, Any]], section: str) -> list[dict[str, Any]]:
     if not section or section.lower() == "all sections":
         return chunks
 
@@ -502,7 +500,7 @@ def get_clinical_highlights(db: Session, project_id: int) -> list[dict[str, Any]
         top_chunks,
         strict_quote_matching=False,
     )
-    
+
     # Store the extracted highlights for future requests (avoid repeated LLM calls)
     source_filename = top_chunks[0]["metadata"].get("source") if top_chunks else None
     for h in grounded_highlights[:10]:
@@ -528,7 +526,7 @@ def get_clinical_highlights(db: Session, project_id: int) -> list[dict[str, Any]
             },
         )
         db.add(insight)
-    
+
     try:
         db.commit()
     except Exception:
@@ -733,7 +731,9 @@ def answer_question(
 
     answer = (llm.generate(prompt) or "").strip()
     if not answer:
-        answer = "I could not find enough information in the selected section to answer that question."
+        answer = (
+            "I could not find enough information in the selected section to answer that question."
+        )
 
     citations = _build_citations(top_chunks)
     return answer, citations

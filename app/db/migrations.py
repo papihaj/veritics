@@ -54,7 +54,9 @@ def migrate():
     # Add created_at column if not exists
     if "created_at" not in chunks_columns:
         print("Adding 'created_at' column to chunks table...")
-        cursor.execute("ALTER TABLE chunks ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP")
+        cursor.execute(
+            "ALTER TABLE chunks ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+        )
 
     conn.commit()
     conn.close()
