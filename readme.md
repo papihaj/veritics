@@ -8,7 +8,7 @@ Run all servers in **separate terminals**:
 
 ```bash
 # Terminal 1 - Ollama (LLM server)
-ollama serve
+# ollama serve
 # Runs on http://localhost:11434
 # First time? Run: ollama pull llama3.1
 
@@ -99,14 +99,17 @@ Visit http://localhost:8080
 ## API Endpoints
 
 ### Auth
+
 - `POST /signup` - Create account
 - `POST /login` - Login, returns JWT token
 
 ### Files
+
 - `POST /upload` - Upload file to S3 (requires auth)
 - `GET /files` - List user's files (requires auth)
 
 ### Diligence Data (placeholders)
+
 - `GET /projects` - List projects
 - `GET /projects/{id}/key_findings` - Key insights
 - `GET /projects/{id}/risks` - Risk analysis
@@ -128,6 +131,7 @@ cp .env.template .env
 ```
 
 Required:
+
 - `SUPABASE_URL` - Supabase project URL
 - `SUPABASE_SERVICE_ROLE_KEY` - Supabase service key
 - `AWS_ACCESS_KEY_ID` - AWS credentials
