@@ -83,10 +83,12 @@ def _search_chunks(
     chunks: list[dict[str, Any]] = []
     seen_ids: set = set()
 
-    for query in queries:
-        results = chroma_client.search_by_text(
-            query_text=query,
-            vectorizer=vectorizer,
+    # Batch-embed all queries at once instead of one-by-one
+    query_embeddings = vectorizer.embed_batch(queries, batch_size=len(queries), show_progress=False)
+
+    for query_embedding in query_embeddings:
+        results = chroma_client.search(
+            query_embedding=query_embedding,
             n_results=n_results,
             where={"project_id": str(project_id)},
         )
@@ -310,6 +312,34 @@ def get_risks(db: Session, project_id: int) -> list[dict[str, Any]]:
         top_chunks,
     )
 
+    # Store extracted risks for future requests (avoid repeated LLM calls)
+    source_filename = top_chunks[0]["metadata"].get("source") if top_chunks else None
+    for risk in grounded_risks[:10]:
+        content = risk.get("description", "")
+        if not content:
+            continue
+        insight = ProjectInsight(
+            project_id=project_id,
+            category="risk",
+            insight_type="finding",
+            title=risk.get("category", "Risk Finding")[:500],
+            content=content,
+            importance=risk.get("severity", "medium").lower(),
+            extra_data={
+                "evidence": risk.get("evidence"),
+                "mitigation": risk.get("mitigation"),
+                "source": source_filename,
+                "evidence_quotes": risk.get("evidence_quotes", []),
+                "source_chunk_ids": risk.get("source_chunk_ids", []),
+            },
+        )
+        db.add(insight)
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
     return [
         {
             "id": idx + 1,
@@ -318,7 +348,7 @@ def get_risks(db: Session, project_id: int) -> list[dict[str, Any]]:
             "severity": risk.get("severity", "Medium"),
             "evidence": risk.get("evidence"),
             "mitigation": risk.get("mitigation"),
-            "source": top_chunks[0]["metadata"].get("source") if top_chunks else None,
+            "source": source_filename,
             "evidence_quotes": risk.get("evidence_quotes", []),
             "source_chunk_ids": risk.get("source_chunk_ids", []),
         }
@@ -402,7 +432,7 @@ def get_molecule_data(db: Session, project_id: int) -> dict[str, Any] | None:
     if not source_chunk_ids or any(cid not in chunk_lookup for cid in source_chunk_ids):
         return None
 
-    return {
+    molecule_result = {
         "name": extracted_data.get("name"),
         "mechanism": extracted_data.get("mechanism_of_action"),
         "target": extracted_data.get("target"),
@@ -423,6 +453,36 @@ def get_molecule_data(db: Session, project_id: int) -> dict[str, Any] | None:
             for chunk in top_chunks[:5]
         ],
     }
+
+    # Store extracted molecule data for future requests (avoid repeated LLM calls)
+    insight = ProjectInsight(
+        project_id=project_id,
+        category="molecule",
+        insight_type="extraction",
+        title=molecule_result.get("name", "Molecule Data") or "Molecule Data",
+        content=molecule_result.get("mechanism") or molecule_result.get("name") or "Molecule",
+        importance="high",
+        extra_data={
+            "name": molecule_result["name"],
+            "mechanism": molecule_result["mechanism"],
+            "target": molecule_result["target"],
+            "indication": molecule_result["indication"],
+            "phase": molecule_result["phase"],
+            "chemical_class": molecule_result["chemical_class"],
+            "route_of_administration": molecule_result["route_of_administration"],
+            "key_findings": molecule_result["key_findings"],
+            "evidence_quotes": molecule_result["evidence_quotes"],
+            "source_chunk_ids": molecule_result["source_chunk_ids"],
+        },
+    )
+    db.add(insight)
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    return molecule_result
 
 
 def get_clinical_highlights(db: Session, project_id: int) -> list[dict[str, Any]]:
@@ -628,6 +688,33 @@ def get_strategic_highlights(db: Session, project_id: int) -> list[dict[str, Any
         allow_unverified_sources=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
     )
 
+    # Store extracted highlights for future requests (avoid repeated LLM calls)
+    source_filename = top_chunks[0]["metadata"].get("source") if top_chunks else None
+    for h in grounded_highlights[:10]:
+        content = h.get("content", "")
+        if not content:
+            continue
+        insight = ProjectInsight(
+            project_id=project_id,
+            category="strategic",
+            insight_type="highlight",
+            title=h.get("category", "Strategic Finding")[:500],
+            content=content,
+            importance=h.get("importance", "medium").lower(),
+            extra_data={
+                "actionable_insight": h.get("actionable_insight"),
+                "source": source_filename,
+                "evidence_quotes": h.get("evidence_quotes", []),
+                "source_chunk_ids": h.get("source_chunk_ids", []),
+            },
+        )
+        db.add(insight)
+
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
     return [
         {
             "id": idx + 1,
@@ -635,7 +722,7 @@ def get_strategic_highlights(db: Session, project_id: int) -> list[dict[str, Any
             "category": h.get("category", "General"),
             "importance": h.get("importance", "Medium"),
             "actionable_insight": h.get("actionable_insight"),
-            "source": top_chunks[0]["metadata"].get("source") if top_chunks else None,
+            "source": source_filename,
             "evidence_quotes": h.get("evidence_quotes", []),
             "source_chunk_ids": h.get("source_chunk_ids", []),
         }
