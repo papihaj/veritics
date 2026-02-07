@@ -433,6 +433,60 @@ export interface DecisionMetrics {
   risk_by_area: RiskByArea[];
 }
 
+// Decision Support types
+export interface POSDriver {
+  description: string;
+  lr: number;
+  source_insight_id?: number | null;
+}
+
+export interface POSData {
+  overall_pos: number;
+  phase_pos: Record<string, number>;
+  base_rate: number;
+  positive_drivers: POSDriver[];
+  negative_drivers: POSDriver[];
+}
+
+export interface RiskDimensionScore {
+  dimension: string;
+  score: number;
+  confidence: number;
+  top_drivers: Array<{ description: string; strength: number; source_insight_id: number }>;
+}
+
+export interface PhaseComparison {
+  phase: string;
+  project_rate: number;
+  industry_benchmark: number;
+}
+
+export interface DecisionSummary {
+  headline: string;
+  recommendation: string;
+  top_positive: string[];
+  top_negative: string[];
+}
+
+export interface DecisionSupportOverrides {
+  efficacy_confidence?: number;
+  safety_confidence?: number;
+  regulatory_confidence?: number;
+  commercial_confidence?: number;
+}
+
+export interface DecisionSupportData {
+  status: string;
+  probability_of_success: POSData | null;
+  risk_scores: RiskDimensionScore[] | null;
+  overall_risk_score: number | null;
+  regulatory_readiness: number | null;
+  regulatory_milestones: Record<string, boolean> | null;
+  data_completeness: number | null;
+  decision_summary: DecisionSummary | null;
+  phase_comparison: PhaseComparison[] | null;
+}
+
 // Projects API
 export const projectsApi = {
   async create(data: CreateProjectRequest): Promise<Project> {
@@ -614,6 +668,18 @@ export const projectsApi = {
 
   async getDecisionMetrics(projectId: number): Promise<DecisionMetrics> {
     const response = await fetchWithAuth(`/projects/${projectId}/decision_metrics`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getDecisionSupport(projectId: number, overrides?: DecisionSupportOverrides): Promise<DecisionSupportData> {
+    const params = new URLSearchParams();
+    if (overrides) {
+      params.set('overrides', JSON.stringify(overrides));
+    }
+    const qs = params.toString();
+    const response = await fetchWithAuth(`/projects/${projectId}/decision_support${qs ? `?${qs}` : ''}`, {
       method: 'GET',
     });
     return response.json();

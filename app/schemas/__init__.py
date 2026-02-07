@@ -111,3 +111,52 @@ class CommentResponse(BaseModel):
     created_at: datetime
     updated_at: datetime | None
     replies: list[CommentResponse] = []
+
+
+# ── Decision Support schemas ──────────────────────────────────────────────
+
+
+class POSDriverResponse(BaseModel):
+    description: str
+    lr: float
+    source_insight_id: int | None = None
+
+
+class POSResponse(BaseModel):
+    overall_pos: float
+    phase_pos: dict[str, float]
+    base_rate: float
+    positive_drivers: list[POSDriverResponse]
+    negative_drivers: list[POSDriverResponse]
+
+
+class RiskDimensionScoreResponse(BaseModel):
+    dimension: str
+    score: float
+    confidence: float
+    top_drivers: list[dict]
+
+
+class PhaseComparisonResponse(BaseModel):
+    phase: str
+    project_rate: float
+    industry_benchmark: float
+
+
+class DecisionSummaryResponse(BaseModel):
+    headline: str
+    recommendation: str
+    top_positive: list[str]
+    top_negative: list[str]
+
+
+class DecisionSupportResponse(BaseModel):
+    status: str
+    probability_of_success: POSResponse | None = None
+    risk_scores: list[RiskDimensionScoreResponse] | None = None
+    overall_risk_score: float | None = None
+    regulatory_readiness: float | None = None
+    regulatory_milestones: dict[str, bool] | None = None
+    data_completeness: float | None = None
+    decision_summary: DecisionSummaryResponse | None = None
+    phase_comparison: list[PhaseComparisonResponse] | None = None
