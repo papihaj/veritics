@@ -14,6 +14,7 @@ from typing import Any
 import boto3
 from docling.document_converter import DocumentConverter
 from dotenv import load_dotenv
+from pypdf import PdfReader
 
 from app.core.config import ALLOW_UNVERIFIED_COMPETITIVE_SOURCES, CREDIBLE_SOURCES, EMBEDDING_MODEL
 from app.db.schema import Chunk, Document, ProjectFile, ProjectInsight, SessionLocal
@@ -38,6 +39,7 @@ from app.intelligence.llm_client import (
     build_context_from_chunks,
     get_llm_client,
 )
+from app.intelligence.reranker import get_reranker
 from app.models.chroma_client import ChromaClient
 
 # Configure logging for pipeline
@@ -55,10 +57,60 @@ load_dotenv(env_path)
 
 def _clean_raw_content(text: str) -> str:
     """Clean OCR artifacts and document noise from raw chunk text."""
-    # Reuse the same cleaning logic from llm_client
     from app.intelligence.llm_client import _clean_chunk_content
 
     return _clean_chunk_content(text)
+
+
+def _is_noise(text: str) -> bool:
+    """Check if text is mostly document metadata / boilerplate noise."""
+    from app.intelligence.llm_client import _is_noise_chunk
+
+    return _is_noise_chunk(text)
+
+
+def _extract_pdf_date(file_path: str) -> datetime | None:
+    """Extract creation or modification date from PDF metadata.
+
+    Returns a datetime if found, otherwise None.
+    """
+    try:
+        reader = PdfReader(file_path)
+        info = reader.metadata
+        if info is None:
+            return None
+
+        # Prefer creation date, fall back to modification date
+        raw = info.get("/CreationDate") or info.get("/ModDate")
+        if not raw:
+            return None
+
+        # PDF date format: D:YYYYMMDDHHmmSS (with optional timezone suffix)
+        date_str = str(raw)
+        if date_str.startswith("D:"):
+            date_str = date_str[2:]
+
+        # Strip timezone offset (e.g. +05'30' or Z)
+        for tz_char in ("+", "-", "Z"):
+            idx = date_str.find(tz_char)
+            if idx >= 8:  # Only strip after date portion
+                date_str = date_str[:idx]
+                break
+
+        # Remove apostrophes that some PDF writers add
+        date_str = date_str.replace("'", "")
+
+        # Parse progressively: full timestamp down to just year
+        for fmt in ("%Y%m%d%H%M%S", "%Y%m%d%H%M", "%Y%m%d", "%Y%m", "%Y"):
+            try:
+                return datetime.strptime(date_str[: len(fmt.replace("%", ""))], fmt)
+            except (ValueError, IndexError):
+                continue
+
+        return None
+    except Exception as e:
+        logger.warning(f"Could not extract PDF date: {e}")
+        return None
 
 
 class DocumentProcessor:
@@ -104,7 +156,24 @@ class DocumentProcessor:
     def _get_converter(self) -> DocumentConverter:
         """Lazy load Docling converter."""
         if self.converter is None:
-            self.converter = DocumentConverter()
+            from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
+            from docling.datamodel.base_models import InputFormat
+            from docling.datamodel.pipeline_options import PdfPipelineOptions
+            from docling.document_converter import PdfFormatOption
+
+            pipeline_options = PdfPipelineOptions(
+                do_ocr=False,
+                do_table_structure=True,
+                accelerator_options=AcceleratorOptions(
+                    num_threads=4,
+                    device=AcceleratorDevice.CPU,
+                ),
+            )
+            self.converter = DocumentConverter(
+                format_options={
+                    InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
+                }
+            )
         return self.converter
 
     def _update_file_status(
@@ -194,7 +263,7 @@ class DocumentProcessor:
 
     def chunk_document(self, structured_doc: dict[str, Any]) -> dict[str, Any]:
         """Chunk the structured document."""
-        chunker = DocumentChunker(chunk_size=500, chunk_overlap=50)
+        chunker = DocumentChunker(chunk_size=800, chunk_overlap=80)
         return chunker.chunk_document(structured_doc)
 
     def classify_document(self, filename: str, structured_doc: dict[str, Any]) -> list[str]:
@@ -501,7 +570,7 @@ class DocumentProcessor:
                     results = chroma_client.search_by_text(
                         query_text=query,
                         vectorizer=vectorizer,
-                        n_results=5,
+                        n_results=15,
                         where={"project_id": str(project_id)},
                     )
                     if results["ids"] and len(results["ids"]) > 0:
@@ -524,8 +593,26 @@ class DocumentProcessor:
             if not relevant_chunks:
                 return []
 
+            # Filter out noise chunks before ranking
+            relevant_chunks = [
+                c for c in relevant_chunks if not _is_noise(c.get("content", ""))
+            ]
+            if not relevant_chunks:
+                return []
+
             relevant_chunks.sort(key=lambda x: x["distance"])
-            top_chunks = relevant_chunks[:15]
+
+            # Rerank using the first query as the primary relevance signal
+            if len(relevant_chunks) > 1:
+                try:
+                    reranker = get_reranker()
+                    relevant_chunks = reranker.rerank(
+                        config["queries"][0], relevant_chunks, top_k=18
+                    )
+                except Exception as e:
+                    logger.warning(f"Reranking failed for {category}, using distance order: {e}")
+
+            top_chunks = relevant_chunks[:18]
             context = build_context_from_chunks(top_chunks)
 
             prompt = config["prompt"].format(context=context)
@@ -591,6 +678,7 @@ class DocumentProcessor:
                 require_credible_sources=require_credible,
                 credible_sources=CREDIBLE_SOURCES,
                 allow_unverified_sources=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
+                strict_quote_matching=False,
             )
 
             insights: list[dict[str, Any]] = []
@@ -618,6 +706,7 @@ class DocumentProcessor:
                             "evidence": item.get("evidence"),
                             "mitigation": item.get("mitigation"),
                             "actionable_insight": item.get("actionable_insight"),
+                            "regulatory_implication": item.get("regulatory_implication"),
                             "tags": item.get("tags", []),
                             "evidence_quotes": item.get("evidence_quotes", []),
                             "source_chunk_ids": item.get("source_chunk_ids", []),
@@ -743,8 +832,8 @@ class DocumentProcessor:
                 logger.info(f"Cleared {deleted} existing key_finding insights for project {project_id}")
             db.commit()
 
-            # Get key finding chunks for this source file only
-            chunks = (
+            # Get key finding chunks from heading-based heuristic
+            heuristic_chunks = (
                 db.query(Chunk)
                 .join(Document, Chunk.document_id == Document.id)
                 .filter(
@@ -753,12 +842,77 @@ class DocumentProcessor:
                     Document.filename == source_filename,
                 )
                 .order_by(Chunk.chunk_index)
-                .limit(30)  # Limit to top 30 key findings
+                .limit(20)
                 .all()
             )
 
+            # Also retrieve key findings via semantic search to catch
+            # conclusions/findings that don't match heading heuristics
+            retrieval_queries = [
+                "key conclusions, primary outcomes, major findings",
+                "safety concerns, adverse events, limitations, benefit-risk assessment",
+                "primary endpoint results, statistical significance, efficacy summary",
+            ]
+            chroma_client = self._get_chroma_client()
+            vectorizer = self._get_vectorizer()
+
+            seen_chunk_ids = {c.id for c in heuristic_chunks}
+            retrieval_chunks = []
+            for query in retrieval_queries:
+                try:
+                    results = chroma_client.search_by_text(
+                        query_text=query,
+                        vectorizer=vectorizer,
+                        n_results=10,
+                        where={"project_id": str(project_id)},
+                    )
+                    if results["ids"] and results["ids"][0]:
+                        for i in range(len(results["ids"][0])):
+                            chroma_id = results["ids"][0][i]
+                            # Find the DB chunk by chroma_id, skip if already covered
+                            db_chunk = (
+                                db.query(Chunk)
+                                .filter(Chunk.chroma_id == chroma_id)
+                                .first()
+                            )
+                            if db_chunk and db_chunk.id not in seen_chunk_ids:
+                                seen_chunk_ids.add(db_chunk.id)
+                                retrieval_chunks.append(db_chunk)
+                except Exception as e:
+                    logger.warning(f"Retrieval-based key finding search failed: {e}")
+                    continue
+
+            # Rerank retrieval chunks to keep only the most relevant
+            if retrieval_chunks:
+                try:
+                    reranker = get_reranker()
+                    rerank_items = [
+                        {"content": c.content, "_db_chunk": c} for c in retrieval_chunks
+                    ]
+                    reranked = reranker.rerank(
+                        "key findings, conclusions, primary outcomes, safety signals",
+                        rerank_items,
+                        top_k=10,
+                    )
+                    retrieval_chunks = [item["_db_chunk"] for item in reranked]
+                except Exception:
+                    retrieval_chunks = retrieval_chunks[:10]
+
+            chunks = list(heuristic_chunks) + retrieval_chunks
+            # Filter out noise chunks (signatures, reviewer tables, GUIDs, etc.)
+            chunks = [c for c in chunks if not _is_noise(c.content)]
             if not chunks:
                 return 0
+
+            # Deduplicate by content similarity (exact match after cleaning)
+            seen_content: set[str] = set()
+            deduped_chunks = []
+            for c in chunks:
+                cleaned = _clean_raw_content(c.content[:500]).strip().lower()
+                if cleaned and cleaned not in seen_content:
+                    seen_content.add(cleaned)
+                    deduped_chunks.append(c)
+            chunks = deduped_chunks
 
             # Prepare items for summarization
             raw_items = []
@@ -766,7 +920,7 @@ class DocumentProcessor:
                 metadata = c.chunk_metadata or {}
                 raw_items.append({
                     "id": c.id,
-                    "content": c.content[:2000],
+                    "content": _clean_raw_content(c.content[:2000]),
                     "section_heading": metadata.get("section_heading"),
                     "page": metadata.get("start_page"),
                     "source": metadata.get("source"),
@@ -927,6 +1081,13 @@ class DocumentProcessor:
                     )
                     return {"success": False, "error": f"Document chunking failed: {str(e)}"}
 
+                # Extract real document date from PDF metadata
+                pdf_date = None
+                if project_file.filename.lower().endswith(".pdf"):
+                    pdf_date = _extract_pdf_date(temp_path)
+                    if pdf_date:
+                        logger.info(f"Extracted PDF document date: {pdf_date}")
+
                 # Step 4: Create Document record
                 doc = Document(
                     filename=project_file.filename,
@@ -934,6 +1095,7 @@ class DocumentProcessor:
                     doc_type=Path(project_file.filename).suffix.lstrip("."),
                     category="uploaded",
                     page_count=structured_doc.get("metadata", {}).get("page_count", 0),
+                    document_date=pdf_date,
                     status="processed",
                 )
                 db.add(doc)

@@ -116,6 +116,13 @@ def get_project_with_files(db: Session, project_id: int, user_id: str):
     files = db.query(ProjectFile).filter(ProjectFile.project_id == project_id).all()
     phases = _get_molecule_phases_batch(db, [project_id])
 
+    # Batch-fetch document dates for all files that have a linked document
+    doc_ids = [f.document_id for f in files if f.document_id]
+    doc_dates = {}
+    if doc_ids:
+        docs = db.query(Document.id, Document.document_date).filter(Document.id.in_(doc_ids)).all()
+        doc_dates = {d.id: d.document_date for d in docs}
+
     return {
         "id": project.id,
         "name": project.name,
@@ -134,6 +141,7 @@ def get_project_with_files(db: Session, project_id: int, user_id: str):
                 "uploaded_at": f.uploaded_at,
                 "processed_at": f.processed_at,
                 "categories": f.categories or [],
+                "document_date": doc_dates.get(f.document_id) if f.document_id else None,
             }
             for f in files
         ],
@@ -253,6 +261,13 @@ def get_file_status(db: Session, project_id: int, file_id: int):
     if project_file.status == "completed" and project_file.document_id:
         chunk_count = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).count()
 
+    # Get document_date from linked Document if available
+    document_date = None
+    if project_file.document_id:
+        doc = db.query(Document).filter(Document.id == project_file.document_id).first()
+        if doc:
+            document_date = doc.document_date
+
     return {
         "id": project_file.id,
         "filename": project_file.filename,
@@ -262,6 +277,7 @@ def get_file_status(db: Session, project_id: int, file_id: int):
         "processed_at": project_file.processed_at,
         "chunk_count": chunk_count,
         "categories": project_file.categories or [],
+        "document_date": document_date,
     }
 
 
@@ -319,6 +335,47 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
         db.query(Document).filter(Document.id == project_file.document_id).delete()
 
     db.delete(project_file)
+    db.commit()
+    return True
+
+
+def reset_file_for_reprocess(db: Session, project_id: int, file_id: int) -> bool:
+    """Clear chunks, insights, and document for a file so it can be re-processed.
+
+    Keeps the ProjectFile row and its S3 key intact.
+    Returns False if the file is not found.
+    """
+    project_file = (
+        db.query(ProjectFile)
+        .filter(ProjectFile.id == file_id, ProjectFile.project_id == project_id)
+        .first()
+    )
+    if not project_file:
+        return False
+
+    # Delete ChromaDB vectors + SQLite chunks for the old document
+    if project_file.document_id:
+        try:
+            chunks = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).all()
+            chroma_ids = [c.chroma_id for c in chunks if c.chroma_id]
+            if chroma_ids:
+                chroma = get_chroma_client()
+                for i in range(0, len(chroma_ids), 100):
+                    chroma.delete_chunks(chroma_ids[i : i + 100])
+        except Exception as e:
+            logger.warning(f"Failed to delete from ChromaDB during reprocess: {e}")
+
+        db.query(Chunk).filter(Chunk.document_id == project_file.document_id).delete()
+        db.query(Document).filter(Document.id == project_file.document_id).delete()
+
+    # Delete insights for this project (they will be re-extracted)
+    db.query(ProjectInsight).filter(ProjectInsight.project_id == project_id).delete()
+
+    # Reset file state
+    project_file.document_id = None
+    project_file.status = "pending"
+    project_file.error_message = None
+    project_file.processed_at = None
     db.commit()
     return True
 

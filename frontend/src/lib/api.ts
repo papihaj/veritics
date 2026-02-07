@@ -259,6 +259,7 @@ export interface ProjectFile {
   processed_at: string | null;
   chunk_count?: number;
   categories?: DocumentCategory[];
+  document_date?: string | null;
 }
 
 export interface ProjectDetail extends Omit<Project, 'file_count'> {
@@ -308,6 +309,7 @@ export interface ClinicalHighlight {
   result?: string;
   statistical_significance?: string;
   patient_population?: string;
+  regulatory_implication?: string;
   source?: string;
 }
 
@@ -317,6 +319,7 @@ export interface StrategicHighlight {
   category?: string;
   importance?: string;
   actionable_insight?: string;
+  regulatory_implication?: string;
   source?: string;
 }
 
@@ -327,6 +330,7 @@ export interface Risk {
   severity?: string;
   evidence?: string;
   mitigation?: string;
+  regulatory_implication?: string;
   source?: string;
   page?: number;
 }
@@ -343,6 +347,7 @@ export interface AssetItem {
   source?: string;
   page?: number;
   importance?: 'high' | 'medium' | 'low';
+  regulatory_implication?: string;
   tags?: string[];
 }
 
@@ -559,6 +564,28 @@ export const projectsApi = {
     const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/categories`, {
       method: 'PATCH',
       body: JSON.stringify(categories),
+    });
+    return response.json();
+  },
+
+  async reprocessFile(
+    projectId: number,
+    fileId: number
+  ): Promise<{ message: string; file_id: number; status: string }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/reprocess`, {
+      method: 'POST',
+    });
+    return response.json();
+  },
+
+  async updateDocumentDate(
+    projectId: number,
+    fileId: number,
+    documentDate: string
+  ): Promise<{ file_id: number; document_date: string; message: string }> {
+    const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/document-date`, {
+      method: 'PATCH',
+      body: JSON.stringify({ document_date: documentDate }),
     });
     return response.json();
   },

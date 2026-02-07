@@ -112,11 +112,19 @@ def filter_grounded_items(
         if isinstance(evidence_quotes, str):
             evidence_quotes = [evidence_quotes]
 
-        # For strict mode, require valid chunk IDs
-        if not source_chunk_ids or any(cid not in chunk_ids_set for cid in source_chunk_ids):
-            # In non-strict mode, allow items without chunk IDs if they have content
-            if strict_quote_matching or not item.get("content"):
+        # Validate chunk IDs
+        has_valid_chunk_ids = source_chunk_ids and all(
+            cid in chunk_ids_set for cid in source_chunk_ids
+        )
+        if not has_valid_chunk_ids:
+            if strict_quote_matching:
                 continue
+            # Non-strict: keep items that have content even with bad/missing chunk IDs
+            if not item.get("content"):
+                continue
+            # Skip chunk-based validation below since IDs are invalid
+            grounded_items.append(item)
+            continue
 
         chunk_contents = [
             chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup

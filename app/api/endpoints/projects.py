@@ -199,6 +199,31 @@ async def delete_project_file(
         raise HTTPException(status_code=500, detail=f"Failed to delete file: {str(e)}")
 
 
+@router.post("/projects/{project_id}/files/{file_id}/reprocess")
+async def reprocess_file(
+    project_id: int,
+    file_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Clear old data and re-run the full processing pipeline for a file."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        ok = project_service.reset_file_for_reprocess(db, project_id, file_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        background_tasks.add_task(process_document_async, project_file_id=file_id, project_id=project_id)
+        return {"message": "Reprocessing started", "file_id": file_id, "status": "pending"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to reprocess file: {str(e)}")
+
+
 @router.patch("/projects/{project_id}/files/{file_id}/categories")
 async def update_file_categories(
     project_id: int,
@@ -259,6 +284,68 @@ async def update_file_categories(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update categories: {str(e)}")
+
+
+@router.patch("/projects/{project_id}/files/{file_id}/document-date")
+async def update_document_date(
+    project_id: int,
+    file_id: int,
+    document_date: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Update the document date for a project file."""
+    from datetime import datetime as dt
+
+    from app.db.schema import Document, ProjectFile
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.id == file_id,
+                ProjectFile.project_id == project_id,
+            )
+            .first()
+        )
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+        if not project_file.document_id:
+            raise HTTPException(status_code=400, detail="File has not been processed yet")
+
+        doc = db.query(Document).filter(Document.id == project_file.document_id).first()
+        if not doc:
+            raise HTTPException(status_code=404, detail="Document not found")
+
+        # Parse the date string (ISO format from frontend)
+        parsed_date = dt.fromisoformat(document_date.replace("Z", "+00:00"))
+        doc.document_date = parsed_date
+        db.commit()
+
+        # Invalidate cached benchmarks so they are re-fetched with new date filter
+        from app.db.schema import ProjectInsight
+
+        db.query(ProjectInsight).filter(
+            ProjectInsight.project_id == project_id,
+            ProjectInsight.category == "benchmark",
+        ).delete()
+        db.commit()
+
+        return {
+            "file_id": file_id,
+            "document_date": doc.document_date,
+            "message": "Document date updated successfully",
+        }
+    except HTTPException:
+        raise
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date format")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update document date: {str(e)}")
 
 
 @router.get("/projects/{project_id}/files/{file_id}/signed-url")

@@ -184,7 +184,7 @@ IMPORTANT INSTRUCTIONS:
 - Only include fields where information is clearly stated in the documents. Use null for missing information."""
 
 
-CLINICAL_EXTRACTION_PROMPT = """You are a clinical trials expert. Extract clinical highlights from the provided excerpts.
+CLINICAL_EXTRACTION_PROMPT = """You are a clinical trials expert with deep knowledge of FDA/EMA regulatory history. Extract clinical highlights from the provided excerpts.
 
 INSTRUCTIONS:
 1. SUMMARY STYLE: Use concise bullet points for general text.
@@ -204,7 +204,8 @@ Please extract clinical highlights in JSON format:
             "endpoint_type": "...",
             "result": "...",
             "statistical_significance": "...",
-            "patient_population": "..."
+            "patient_population": "...",
+            "regulatory_implication": "How this clinical finding could affect regulatory approval. Reference a specific prior case where a similar clinical outcome (e.g., safety signal, endpoint miss, population concern) impacted FDA/EMA approval. Example: 'Cardiovascular safety signals in GLP-1 agonists led to FDA requiring a dedicated CVOT for Novo Nordisk's liraglutide (LEADER trial, 2016).' If no notable implication, use null."
         }}
     ]
 }}
@@ -220,7 +221,8 @@ Please extract clinical highlights in JSON format:
 - DO NOT copy paste whole paragraphs.
 - DO NOT use conversational filler.
 - DO NOT include competitive landscape analysis, competitor drugs, market positioning, or commercial comparisons. Those belong in the Competitive Analysis section, not here.
-- ONLY extract data from the drug's OWN clinical trials (efficacy, safety, endpoints, patient populations)."""
+- ONLY extract data from the drug's OWN clinical trials (efficacy, safety, endpoints, patient populations).
+- For "regulatory_implication": draw on your knowledge of FDA advisory committees, REMS requirements, boxed warnings, and clinical holds. Cite specific drugs and outcomes. If a finding is routine, set to null."""
 
 
 STRATEGIC_EXTRACTION_PROMPT = """You are a biotech strategy consultant. Based on the following document excerpts, identify strategic insights and business considerations.
@@ -256,7 +258,7 @@ IMPORTANT INSTRUCTIONS:
 - Extract only factual strategic information from the documents."""
 
 
-RISK_EXTRACTION_PROMPT = """You are a pharmaceutical risk analyst. Based on the following document excerpts, identify potential risks and concerns.
+RISK_EXTRACTION_PROMPT = """You are a pharmaceutical risk analyst with deep knowledge of FDA/EMA regulatory history and drug development failures. Based on the following document excerpts, identify potential risks and concerns.
 
 DOCUMENT EXCERPTS:
 {context}
@@ -269,7 +271,8 @@ Please extract risks in JSON format:
             "severity": "High, Medium, or Low",
             "description": "Clear, readable description of the risk (2-3 sentences). Explain the risk in plain language.",
             "evidence": "What specific data or information in the document supports this risk assessment",
-            "mitigation": "Any mentioned mitigation strategies or recommendations"
+            "mitigation": "Any mentioned mitigation strategies or recommendations",
+            "regulatory_implication": "How this risk could impact regulatory approval. Reference a specific prior case where a similar risk led to a regulatory setback (CRL, clinical hold, REMS, label restriction, advisory committee vote, or rejection). Example: 'Hepatotoxicity signals led to FDA requiring a REMS for Ocaliva (obeticholic acid) in 2016, and an eventual market withdrawal discussion in 2023.' If no notable precedent, use null."
         }}
     ]
 }}
@@ -286,6 +289,7 @@ IMPORTANT INSTRUCTIONS:
 - Transform raw table data into readable risk descriptions. Do NOT copy table formatting.
 - If data shows "[not finalized]" or incomplete, that itself may be a risk (e.g., "key decisions pending").
 - Clearly explain WHY something is a risk and what the potential impact could be.
+- For "regulatory_implication": draw on your knowledge of drug development failures, FDA/EMA rejections, and post-market withdrawals. Cite specific drugs, companies, years, and outcomes. If the risk is minor/routine, set to null.
 - Be thorough but only cite risks supported by the document content."""
 
 
@@ -293,7 +297,7 @@ IMPORTANT INSTRUCTIONS:
 # Asset Hub Category Extraction Prompts
 # =============================================================================
 
-REGULATORY_EXTRACTION_PROMPT = """You are a pharmaceutical regulatory affairs expert. Based on the following document excerpts, extract regulatory information and strategy details.
+REGULATORY_EXTRACTION_PROMPT = """You are a pharmaceutical regulatory affairs expert with deep knowledge of FDA/EMA approval history. Based on the following document excerpts, extract regulatory information and strategy details.
 
 DOCUMENT EXCERPTS:
 {context}
@@ -305,6 +309,7 @@ Please extract regulatory insights in JSON format:
             "title": "Brief descriptive title for this regulatory item",
             "content": "Clear, readable summary of the regulatory information (2-4 sentences)",
             "importance": "high, medium, or low based on regulatory impact",
+            "regulatory_implication": "How this finding could affect regulatory approval. Reference a specific prior FDA/EMA case, Warning Letter, Complete Response Letter, PDUFA action, or precedent where a similar regulatory situation impacted approval. Example: 'Incomplete CMC data led to a CRL for Cassiopea's Winlevi (2019), requiring 12 additional months of stability data.' If no notable implication, use null.",
             "tags": ["relevant", "tags"]
         }}
     ]
@@ -321,13 +326,16 @@ Focus on extracting and summarizing:
 
 IMPORTANT:
 - Transform raw data into readable summaries. Do not include raw table formatting or placeholder text like "[not finalized]".
+- Each item's "content" must be a SUBSTANTIVE summary (2-4 sentences) that a pharma executive could act on. Do NOT extract trivial one-line factoids or lab test results.
+- For "regulatory_implication": draw on your knowledge of FDA CRLs, PDUFA actions, EMA refusals, and advisory committee outcomes. Cite specific drugs, companies, years, and outcomes where possible. If a finding is routine and has no notable regulatory risk, set to null.
 - If information is incomplete or pending, describe what is known and what is pending.
-- SKIP any excerpts that are just tables of contents, page headers, section labels, or document metadata — they contain no actionable information.
+- SKIP any excerpts that are just tables of contents, page headers, section labels, section cross-references (e.g., "Section 2.3.P.2, Pharmaceutical Development"), or document metadata — they contain no actionable information.
 - Do NOT create items from boilerplate text like "Life Cycle Knowledge Information", "Final Risk Assessment: API none", or redaction notices.
+- Do NOT include raw pipe-delimited table content. Rewrite table data as readable prose.
 - If the excerpts contain no real regulatory information, return {{"items": []}}."""
 
 
-MANUFACTURING_EXTRACTION_PROMPT = """You are a pharmaceutical manufacturing and CMC expert. Based on the following document excerpts, extract manufacturing and chemistry information.
+MANUFACTURING_EXTRACTION_PROMPT = """You are a pharmaceutical manufacturing and CMC expert with deep knowledge of FDA/EMA regulatory history. Based on the following document excerpts, extract manufacturing and chemistry information.
 
 DOCUMENT EXCERPTS:
 {context}
@@ -339,6 +347,7 @@ Please extract manufacturing insights in JSON format:
             "title": "Brief descriptive title for this manufacturing item",
             "content": "Clear, readable summary of the manufacturing information (2-4 sentences)",
             "importance": "high, medium, or low based on manufacturing impact",
+            "regulatory_implication": "How this finding could affect regulatory approval. Reference a specific prior FDA/EMA case, Warning Letter, Form 483, CRL, or precedent where a similar issue impacted approval. Example: 'Endotoxin testing deficiencies led to FDA Form 483 for Sun Pharma (2019), delaying approval by 8 months.' If no regulatory implication, use null.",
             "tags": ["relevant", "tags"]
         }}
     ]
@@ -356,12 +365,15 @@ Focus on extracting and summarizing:
 
 IMPORTANT:
 - Transform raw data into readable summaries. Do not include raw table formatting. Describe processes and specifications in plain language.
-- SKIP any excerpts that are just tables of contents, page headers, section labels, or document metadata.
-- Do NOT create items from boilerplate text like "Life Cycle Knowledge Information", "Final Risk Assessment: API none", or redaction notices.
+- Each item's "content" must be a SUBSTANTIVE summary (2-4 sentences) that a pharma executive could act on. Do NOT extract trivial one-line factoids like "Lysate sensitivity is within the specified limit."
+- For "regulatory_implication": draw on your knowledge of FDA Warning Letters, Form 483s, Complete Response Letters, and EMA refusals. Cite specific companies, years, and outcomes where possible. If a finding is routine/compliant and has no notable regulatory risk, set to null.
+- SKIP any excerpts that are just tables of contents, page headers, section labels, section cross-references, or document metadata.
+- Do NOT create items from boilerplate text like "Life Cycle Knowledge Information", "Final Risk Assessment: API none", redaction notices, or "[not finalized]" placeholders.
+- Do NOT include raw pipe-delimited table content (e.g., "Column | Value | Column | Value"). Rewrite table data as readable prose.
 - If the excerpts contain no real manufacturing information, return {{"items": []}}."""
 
 
-IP_EXTRACTION_PROMPT = """You are a pharmaceutical intellectual property expert. Based on the following document excerpts, extract IP and patent information.
+IP_EXTRACTION_PROMPT = """You are a pharmaceutical intellectual property expert with deep knowledge of patent litigation and regulatory exclusivity history. Based on the following document excerpts, extract IP and patent information.
 
 DOCUMENT EXCERPTS:
 {context}
@@ -373,6 +385,7 @@ Please extract IP insights in JSON format:
             "title": "Brief descriptive title for this IP item",
             "content": "Clear, readable summary of the IP information (2-4 sentences)",
             "importance": "high, medium, or low based on IP significance",
+            "regulatory_implication": "How this IP situation could affect regulatory approval or market exclusivity. Reference a specific prior case (e.g., Paragraph IV challenge, patent cliff, Orange Book listing dispute). Example: 'Narrow composition-of-matter patents were successfully challenged in Amgen v. Sanofi (2023), leading to earlier biosimilar competition for Repatha.' If no notable implication, use null.",
             "tags": ["relevant", "tags"]
         }}
     ]
@@ -389,12 +402,14 @@ Focus on extracting and summarizing:
 
 IMPORTANT:
 - Transform raw data into readable summaries. Clearly state patent numbers, dates, and coverage in plain language.
-- SKIP any excerpts that are just tables of contents, page headers, section labels, or document metadata.
-- Do NOT create items from boilerplate text or redaction notices.
+- Each item's "content" must be a SUBSTANTIVE summary (2-4 sentences). Do NOT extract trivial one-line factoids.
+- SKIP any excerpts that are just tables of contents, page headers, section labels, section cross-references, or document metadata.
+- Do NOT create items from boilerplate text, redaction notices, or "[not finalized]" placeholders.
+- Do NOT include raw pipe-delimited table content. Rewrite table data as readable prose.
 - If the excerpts contain no real IP information, return {{"items": []}}."""
 
 
-COMMERCIAL_EXTRACTION_PROMPT = """You are a pharmaceutical commercial strategy expert. Based on the following document excerpts, extract commercial and market information.
+COMMERCIAL_EXTRACTION_PROMPT = """You are a pharmaceutical commercial strategy expert with knowledge of market access and regulatory impact on commercialization. Based on the following document excerpts, extract commercial and market information.
 
 DOCUMENT EXCERPTS:
 {context}
@@ -406,6 +421,7 @@ Please extract commercial insights in JSON format:
             "title": "Brief descriptive title for this commercial item",
             "content": "Clear, readable summary of the commercial information (2-4 sentences)",
             "importance": "high, medium, or low based on commercial significance",
+            "regulatory_implication": "How this commercial factor could be affected by regulatory outcomes. Reference a specific prior case where regulatory decisions impacted commercialization. Example: 'Restricted labeling for Biogen's aducanumab (2021) limited payer coverage to ~2% of eligible patients despite FDA approval.' If no notable implication, use null.",
             "tags": ["relevant", "tags"]
         }}
     ]
@@ -423,8 +439,10 @@ Focus on extracting and summarizing:
 
 IMPORTANT:
 - Transform raw data into readable summaries. Include specific numbers and projections where available.
-- SKIP any excerpts that are just tables of contents, page headers, section labels, or document metadata.
-- Do NOT create items from boilerplate text or redaction notices.
+- Each item's "content" must be a SUBSTANTIVE summary (2-4 sentences). Do NOT extract trivial one-line factoids.
+- SKIP any excerpts that are just tables of contents, page headers, section labels, section cross-references, or document metadata.
+- Do NOT create items from boilerplate text, redaction notices, or "[not finalized]" placeholders.
+- Do NOT include raw pipe-delimited table content. Rewrite table data as readable prose.
 - If the excerpts contain no real commercial information, return {{"items": []}}."""
 
 DOCUMENT_CLASSIFICATION_PROMPT = """You are a pharmaceutical document classifier. Given the following document filename and content preview, classify it into one or more categories.
@@ -455,9 +473,10 @@ Return a JSON object with:
 
 IMPORTANT RULES:
 - Strip out OCR artifacts like random numbers, dates in odd formats, redaction notices (e.g. "Page(s) has been Withheld"), and document metadata noise
-- Transform raw table fragments into readable prose
-- If the raw content is unintelligible or just document boilerplate, set confidence to "low"
-- Each summary should be a complete, useful insight that a pharma executive could act on
+- Transform raw table fragments into readable prose. NEVER output raw pipe-delimited content like "Column | Value | Column | Value"
+- If the raw content is unintelligible, just document boilerplate, or trivially granular (e.g., "Lysate sensitivity is within the specified limit"), set confidence to "low"
+- Mark "[not finalized]" placeholders and section cross-references as confidence "low"
+- Each summary should be a complete, useful insight that a pharma executive could act on — not a lab test result or a section header
 
 Return ONLY the JSON object, no other text."""
 
@@ -469,10 +488,20 @@ def _clean_chunk_content(text: str) -> str:
     # Remove redaction/withholding notices (full line)
     text = re.sub(r".*Page\(s\) has been Withheld.*", "", text, flags=re.IGNORECASE)
     text = re.sub(r".*Withheld in Full as b\d.*", "", text, flags=re.IGNORECASE)
+    # Remove digital signature blocks (e.g. "Digitally signed by ... GUID: ...")
+    text = re.sub(
+        r"Digitally signed by[^.]*?(?:GUID:\s*[\da-f]+[.\s]?|$)",
+        "", text, flags=re.IGNORECASE,
+    )
+    # Remove GUIDs and long hex strings
+    text = re.sub(r"\bGUID:\s*[\da-fA-F]{10,}[\da-fA-F.]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b[\da-fA-F]{20,}\b", "", text)
     # Remove long numeric/alphanumeric ID strings (e.g. "092342 19200300 1001 1 1300101")
     text = re.sub(r"\b[\d\s]{10,}\b", " ", text)
     # Remove standalone date-time stamps like "Date: 2017 07 27 160248 0100 135"
     text = re.sub(r"Date:\s*[\d\s\-:]+", "", text, flags=re.IGNORECASE)
+    # Remove raw table ID markers like "[TABLE: table_3]" or "[TABLE: table_4]"
+    text = re.sub(r"\[TABLE:\s*table_\d+\]", "", text, flags=re.IGNORECASE)
     # Remove "page X of Y" / "page X of Chapter Y" references
     text = re.sub(r"page\s+\d+\s+of\s+\w+", "", text, flags=re.IGNORECASE)
     # Remove TOC-style entries: "Chapter VI", "Section VIII", roman numeral references
@@ -486,50 +515,147 @@ def _clean_chunk_content(text: str) -> str:
     )
     # Remove signature-like patterns (e.g. "Suong T. ( Tran-S")
     text = re.sub(r"\b[A-Z][a-z]+\s+[A-Z]\.\s*\(\s*\w+-\w*", "", text)
+    # Remove reviewer/discipline table rows (e.g. "DISCIPLINE | REVIEWER | DIVISION/OFFICE ...")
+    text = re.sub(
+        r"(?:DISCIPLINE|REVIEWER|DIVISION/OFFICE)[\s|]+.*?(?=\n|$)",
+        "", text, flags=re.IGNORECASE,
+    )
     # Remove "none" placeholders from table fragments like "API none Drug product none"
     text = re.sub(r"\b\w+\s+none\b", "", text, flags=re.IGNORECASE)
     # Remove "immediately following this page" boilerplate
     text = re.sub(r"immediately following this page", "", text, flags=re.IGNORECASE)
     # Remove CCI/TS markers
     text = re.sub(r"\(CCI/TS\)", "", text, flags=re.IGNORECASE)
+    # Remove "See Executive Summary" cross-references with no substance
+    text = re.sub(r"See Executive Summary\b", "", text, flags=re.IGNORECASE)
+    # Remove "[not finalized ...]" and "[not finalized by GRMP goal; see ...]" placeholders
+    text = re.sub(r"\[not finalized[^\]]*\]", "", text, flags=re.IGNORECASE)
+    # Remove "see CDTL's memo" cross-references
+    text = re.sub(r"see CDTL'?s memo", "", text, flags=re.IGNORECASE)
+    # Remove raw pipe-delimited table rows where most cells are empty/placeholder
+    # e.g. "Proposed Indication(s) | | Duration of Treatment | | Maximum Daily Dose | |"
+    text = re.sub(r"(?:\w[\w\s()]*\|\s*){3,}", "", text)
+    # Remove section cross-reference boilerplate like "(Section 2.3.P.2, Pharmaceutical Development; Section 3.2.P.2.5, ...)"
+    text = re.sub(
+        r"\(Section\s+[\d.]+[^)]*(?:;\s*Section\s+[\d.]+[^)]*)*\)",
+        "", text, flags=re.IGNORECASE,
+    )
     # Collapse excessive whitespace
     text = re.sub(r"\s+", " ", text).strip()
 
     return text
 
 
-def build_context_from_chunks(chunks: list[dict[str, Any]], max_tokens: int = 4000) -> str:
-    """Build a context string from retrieved chunks, cleaning noise from each chunk."""
-    context_parts = []
+def _is_noise_chunk(text: str) -> bool:
+    """Return True if cleaned text is mostly document metadata / boilerplate noise."""
+    import re
+
+    if len(text) < 30:
+        return True
+
+    noise_signals = [
+        r"Digitally signed by",
+        r"GUID:\s*[\da-fA-F]",
+        r"DISCIPLINE\s*\|?\s*REVIEWER",
+        r"Regulatory Business Process Manager",
+        r"ATTACHMENT\s+[IVXLCDM\d]+:\s*Final Risk",
+        r"^\[.*\]\s*See Executive Summary",
+        r"^\[TABLE:\s*table_\d+\]",
+    ]
+    noise_count = sum(1 for p in noise_signals if re.search(p, text, re.IGNORECASE))
+    if noise_count >= 2:
+        return True
+
+    # If the text is mostly pipe-delimited cells with person names / roles, it's a reviewer table
+    pipe_segments = text.split("|")
+    if len(pipe_segments) > 6:
+        role_keywords = ["manager", "reviewer", "division", "office", "director", "supervisor"]
+        role_hits = sum(1 for seg in pipe_segments if any(kw in seg.lower() for kw in role_keywords))
+        if role_hits >= 3:
+            return True
+
+    # Chunks dominated by "[not finalized]" placeholders are useless
+    not_finalized_count = len(re.findall(r"\[not finalized", text, re.IGNORECASE))
+    if not_finalized_count >= 2:
+        return True
+
+    # Pipe-delimited table rows where most cells are blank/placeholder
+    if pipe_segments and len(pipe_segments) > 4:
+        empty_cells = sum(1 for seg in pipe_segments if len(seg.strip()) < 3)
+        if empty_cells > len(pipe_segments) * 0.5:
+            return True
+
+    # After cleaning, check if text is just a section header with no substance
+    cleaned = _clean_chunk_content(text)
+    if len(cleaned) < 50:
+        return True
+
+    return False
+
+
+def build_context_from_chunks(chunks: list[dict[str, Any]], max_tokens: int = 6000) -> str:
+    """Build a structured context string from retrieved chunks.
+
+    Separates text and table chunks, sorts by page order within each group,
+    and formats with clear headers so the LLM can distinguish content types.
+    """
+    text_chunks: list[tuple[str, str]] = []  # (header, content)
+    table_chunks: list[tuple[str, str]] = []
+
     estimated_tokens = 0
 
-    for chunk in chunks:
-        content = _clean_chunk_content(chunk.get("content", ""))
+    # Sort chunks by page order (secondary to relevance ordering from caller)
+    def _page_sort_key(c: dict[str, Any]) -> int:
+        try:
+            return int((c.get("metadata") or {}).get("start_page", 9999))
+        except (TypeError, ValueError):
+            return 9999
+
+    sorted_chunks = sorted(chunks, key=_page_sort_key)
+
+    for chunk in sorted_chunks:
+        raw_content = chunk.get("content", "")
+        # Skip noise chunks before cleaning to avoid wasting context tokens
+        if _is_noise_chunk(raw_content):
+            continue
+        content = _clean_chunk_content(raw_content)
         metadata = chunk.get("metadata", {})
 
-        # Skip chunks that are mostly noise after cleaning
         if len(content) < 20:
             continue
 
-        # Rough token estimate (4 chars per token)
         chunk_tokens = len(content) // 4
-
         if estimated_tokens + chunk_tokens > max_tokens:
             break
 
-        # Format chunk with source info
         source = metadata.get("source", "Unknown")
         page = metadata.get("start_page", "")
         section = metadata.get("section_heading", "")
+        chunk_type = metadata.get("chunk_type") or chunk.get("chunk_type", "text")
 
-        header = f"[Source: {source}"
-        if page:
-            header += f", Page {page}"
-        if section:
-            header += f", Section: {section}"
-        header += "]"
+        if chunk_type == "table":
+            header = f"[DATA TABLE: {section or 'Table'}"
+            if page:
+                header += f" | Page {page}"
+            header += f" | Source: {source}]"
+            table_chunks.append((header, content))
+        else:
+            header = f"[Section: {section or 'General'}"
+            if page:
+                header += f" | Page {page}"
+            header += f" | Source: {source}]"
+            text_chunks.append((header, content))
 
-        context_parts.append(f"{header}\n{content}")
         estimated_tokens += chunk_tokens
 
-    return "\n\n---\n\n".join(context_parts)
+    # Assemble: text sections first, then tables clearly separated
+    parts = []
+    for header, content in text_chunks:
+        parts.append(f"{header}\n{content}")
+
+    if table_chunks:
+        parts.append("--- TABLES ---")
+        for header, content in table_chunks:
+            parts.append(f"{header}\n{content}")
+
+    return "\n\n---\n\n".join(parts)

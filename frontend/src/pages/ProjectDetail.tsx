@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Trash2,
   Plus,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useProject, useKeyFindings, useFileUpload, useFileStatus, useFileDelete } from "@/hooks/useProjects";
@@ -175,6 +176,9 @@ function FileTableRow({
 }) {
   const [isUpdatingCategories, setIsUpdatingCategories] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const [isEditingDate, setIsEditingDate] = useState(false);
+  const [localDocDate, setLocalDocDate] = useState<string | null>(null);
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   // Enable polling when file is processing OR when we just triggered extraction
   const shouldPoll = file.status === "pending" || file.status === "processing" || extracting;
@@ -219,9 +223,45 @@ function FileTableRow({
           <FileText className="w-4 h-4 text-gray-400 flex-shrink-0" />
           <div className="min-w-0">
             <p className="font-medium text-sm text-gray-900 truncate">{currentFile.filename}</p>
-            <p className="text-xs text-gray-500">
-              {new Date(currentFile.uploaded_at).toLocaleDateString()}
-            </p>
+            {isEditingDate ? (
+              <input
+                ref={dateInputRef}
+                type="date"
+                className="text-xs text-gray-500 border border-gray-300 rounded px-1 py-0.5 w-[130px] focus:outline-none focus:ring-1 focus:ring-blue-400"
+                defaultValue={
+                  (localDocDate || currentFile.document_date
+                    ? new Date(localDocDate || currentFile.document_date!).toISOString().split("T")[0]
+                    : new Date(currentFile.uploaded_at).toISOString().split("T")[0]
+                  )
+                }
+                onBlur={async (e) => {
+                  setIsEditingDate(false);
+                  const val = e.target.value;
+                  if (!val) return;
+                  try {
+                    await projectsApi.updateDocumentDate(projectId, file.id, new Date(val).toISOString());
+                    setLocalDocDate(new Date(val).toISOString());
+                  } catch (err) {
+                    console.error("Failed to update document date:", err);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  if (e.key === "Escape") setIsEditingDate(false);
+                }}
+                autoFocus
+              />
+            ) : (
+              <p
+                className="text-xs text-gray-500 cursor-pointer hover:text-blue-600 hover:underline"
+                title="Click to edit document date"
+                onClick={() => setIsEditingDate(true)}
+              >
+                {localDocDate || currentFile.document_date
+                  ? new Date(localDocDate || currentFile.document_date!).toLocaleDateString()
+                  : new Date(currentFile.uploaded_at).toLocaleDateString()}
+              </p>
+            )}
           </div>
         </div>
       </td>
@@ -250,21 +290,41 @@ function FileTableRow({
       </td>
 
       {/* Actions */}
-      <td className="py-3 px-2 w-10">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-red-500"
-          onClick={() => onDelete(file.id)}
-          disabled={isDeleting || currentStatus === "processing"}
-          title="Delete file"
-        >
-          {isDeleting ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Trash2 className="w-4 h-4" />
-          )}
-        </Button>
+      <td className="py-1 px-2">
+        <div className="flex flex-col items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-blue-500"
+            onClick={async () => {
+              try {
+                await projectsApi.reprocessFile(projectId, file.id);
+                setExtracting(true);
+                onCategoriesUpdate();
+              } catch (err) {
+                console.error("Failed to reprocess file:", err);
+              }
+            }}
+            disabled={currentStatus === "processing" || currentStatus === "pending"}
+            title="Reprocess file"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-red-500"
+            onClick={() => onDelete(file.id)}
+            disabled={isDeleting || currentStatus === "processing"}
+            title="Delete file"
+          >
+            {isDeleting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Trash2 className="w-4 h-4" />
+            )}
+          </Button>
+        </div>
       </td>
     </tr>
   );
@@ -298,7 +358,7 @@ function DocumentsTable({
             <th className="text-left py-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
               Tags
             </th>
-            <th className="py-2 px-2 w-10"></th>
+            <th className="py-2 px-2 w-16"></th>
           </tr>
         </thead>
         <tbody>

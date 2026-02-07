@@ -73,6 +73,7 @@ class Document(Base):
     category = Column(String(50))
     upload_time = Column(DateTime, default=datetime.utcnow)
     page_count = Column(Integer)
+    document_date = Column(DateTime, nullable=True)  # Actual date from PDF metadata
     status = Column(String(20), default="pending")
 
     # Relationships

@@ -3,9 +3,10 @@
 import logging
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.db.schema import ProjectInsight
+from app.db.schema import Document, ProjectFile, ProjectInsight
 from app.services import ncbi_service
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,20 @@ ALL_CATEGORIES = [
     "risk",
     "molecule",
 ]
+
+
+def _get_earliest_document_date(db: Session, project_id: int):
+    """Return the earliest document_date across all files in a project, or None."""
+    result = (
+        db.query(func.min(Document.document_date))
+        .join(ProjectFile, ProjectFile.document_id == Document.id)
+        .filter(
+            ProjectFile.project_id == project_id,
+            Document.document_date.isnot(None),
+        )
+        .scalar()
+    )
+    return result
 
 
 def _get_molecule_context(db: Session, project_id: int) -> dict[str, Any] | None:
@@ -52,6 +67,10 @@ async def get_competitive_benchmarks(
 
     Caches results in ProjectInsight with category='benchmark'.
     """
+    # Determine date ceiling from project documents
+    doc_date = _get_earliest_document_date(db, project_id)
+    max_date = doc_date.date() if doc_date else None
+
     # Check cache first
     cached = (
         db.query(ProjectInsight)
@@ -62,10 +81,25 @@ async def get_competitive_benchmarks(
         .first()
     )
     if cached and cached.extra_data:
+        articles = cached.extra_data.get("pubmed_articles", [])
+        trials = cached.extra_data.get("clinical_trials", [])
+
+        # Post-filter cached results by document date
+        if max_date:
+            max_year = max_date.year
+            articles = [
+                a for a in articles
+                if not a.get("year") or int(a["year"]) <= max_year
+            ]
+            trials = [
+                t for t in trials
+                if not t.get("start_date") or int(str(t["start_date"])[:4]) <= max_year
+            ]
+
         return {
             "status": "ready",
-            "pubmed_articles": cached.extra_data.get("pubmed_articles", []),
-            "clinical_trials": cached.extra_data.get("clinical_trials", []),
+            "pubmed_articles": articles,
+            "clinical_trials": trials,
             "molecule_context": cached.extra_data.get("molecule_context"),
         }
 
@@ -96,14 +130,15 @@ async def get_competitive_benchmarks(
     pubmed_query_parts.append("clinical trial")
     pubmed_query = " ".join(pubmed_query_parts)
 
-    # Fetch from external APIs
-    pmids = await ncbi_service.search_pubmed(pubmed_query, max_results=10)
-    articles = await ncbi_service.fetch_article_details(pmids)
+    # Fetch from external APIs (filtered by document date)
+    pmids = await ncbi_service.search_pubmed(pubmed_query, max_results=10, max_date=max_date)
+    articles = await ncbi_service.fetch_article_details(pmids, max_date=max_date)
 
     trials = await ncbi_service.search_clinical_trials(
         condition=indication,
         intervention=name or None,
         max_results=10,
+        max_date=max_date,
     )
 
     # Only cache when we got actual results

@@ -30,7 +30,7 @@ class DocumentChunker:
     """Chunks pharmaceutical documents while preserving section hierarchy."""
 
     def __init__(
-        self, chunk_size: int = 500, chunk_overlap: int = 50, encoding_name: str = "cl100k_base"
+        self, chunk_size: int = 800, chunk_overlap: int = 80, encoding_name: str = "cl100k_base"
     ):
         """
         Args:
@@ -121,6 +121,13 @@ class DocumentChunker:
             "references",
             "appendix",
             "signature",
+            "attachment",
+            "data sheet",
+            "review data",
+            "reviewer",
+            "quality review",
+            "quality assessment",
+            "microbiological attributes",
         ]
 
         # Minimum token count for a section to be considered a real finding
@@ -179,6 +186,10 @@ class DocumentChunker:
         if not section_text.strip():
             return chunks
 
+        # Prepend section heading so each chunk carries its context
+        heading = section.get("heading", "")
+        heading_prefix = f"[{heading}] " if heading else ""
+
         # Split section into chunks
         text_chunks = self.splitter.split_text(section_text)
         total_chunks = len(text_chunks)
@@ -188,14 +199,15 @@ class DocumentChunker:
         end_page = pages_list[-1] if pages_list else 1
 
         for chunk_idx, chunk_text in enumerate(text_chunks):
-            token_count = self.count_tokens(chunk_text)
+            prefixed_text = heading_prefix + chunk_text
+            token_count = self.count_tokens(prefixed_text)
 
             chunk = Chunk(
                 id=f"chunk_{section_index}_{chunk_counter}",
                 section_id=section.get("id", ""),
                 section_heading=section.get("heading", ""),
                 section_level=section.get("level", 0),
-                content=chunk_text,
+                content=prefixed_text,
                 start_page=start_page,
                 end_page=end_page,
                 chunk_index=chunk_idx,
@@ -236,11 +248,20 @@ class DocumentChunker:
             all_chunks.extend(section_chunks)
             section_counter += 1
 
-        # Process tables as separate chunks
+        # Process tables as separate chunks (skip metadata/reviewer tables)
         table_counter = 0
+        _table_skip_keywords = [
+            "discipline", "reviewer", "division/office", "regulatory business",
+            "supervisor", "team leader",
+        ]
         for table_id, table_data in tables_dict.items():
             table_content = self._format_table(table_data)
             token_count = self.count_tokens(table_content)
+
+            # Skip tables that are just reviewer/signature metadata
+            lower_content = table_content.lower()
+            if any(kw in lower_content for kw in _table_skip_keywords):
+                continue
 
             table_chunk = Chunk(
                 id=f"chunk_table_{table_counter}",
@@ -301,7 +322,7 @@ def chunk_document_from_file(input_path: str, output_path: str) -> None:
         document = json.load(f)
 
     # Chunk
-    chunker = DocumentChunker(chunk_size=500, chunk_overlap=50)
+    chunker = DocumentChunker(chunk_size=800, chunk_overlap=80)
     result = chunker.chunk_document(document)
 
     # Save

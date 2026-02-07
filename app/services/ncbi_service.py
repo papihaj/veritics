@@ -3,6 +3,7 @@
 import json
 import logging
 import subprocess
+from datetime import date
 from urllib.parse import urlencode
 from xml.etree import ElementTree
 
@@ -17,8 +18,14 @@ _TIMEOUT = 15.0
 
 
 
-async def search_pubmed(query: str, max_results: int = 10) -> list[str]:
-    """Search PubMed and return a list of PMIDs."""
+async def search_pubmed(
+    query: str, max_results: int = 10, max_date: date | None = None
+) -> list[str]:
+    """Search PubMed and return a list of PMIDs.
+
+    Args:
+        max_date: If provided, only return articles published on or before this date.
+    """
     params = {
         "db": "pubmed",
         "term": query,
@@ -26,6 +33,9 @@ async def search_pubmed(query: str, max_results: int = 10) -> list[str]:
         "retmode": "json",
         "sort": "relevance",
     }
+    if max_date:
+        params["datetype"] = "pdat"
+        params["maxdate"] = max_date.strftime("%Y/%m/%d")
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             resp = await client.get(f"{EUTILS_BASE}/esearch.fcgi", params=params)
@@ -37,8 +47,14 @@ async def search_pubmed(query: str, max_results: int = 10) -> list[str]:
         return []
 
 
-async def fetch_article_details(pmids: list[str]) -> list[dict]:
-    """Fetch article metadata from PubMed for a list of PMIDs."""
+async def fetch_article_details(
+    pmids: list[str], max_date: date | None = None
+) -> list[dict]:
+    """Fetch article metadata from PubMed for a list of PMIDs.
+
+    Args:
+        max_date: If provided, exclude articles published after this date (safety net).
+    """
     if not pmids:
         return []
 
@@ -51,7 +67,16 @@ async def fetch_article_details(pmids: list[str]) -> list[dict]:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             resp = await client.get(f"{EUTILS_BASE}/efetch.fcgi", params=params)
             resp.raise_for_status()
-            return _parse_pubmed_xml(resp.text)
+            articles = _parse_pubmed_xml(resp.text)
+
+            if max_date:
+                max_year = max_date.year
+                articles = [
+                    a for a in articles
+                    if not a.get("year") or int(a["year"]) <= max_year
+                ]
+
+            return articles
     except Exception:
         logger.exception("PubMed fetch failed for PMIDs: %s", pmids)
         return []
@@ -153,9 +178,16 @@ def _parse_pubmed_xml(xml_text: str) -> list[dict]:
 
 
 async def search_clinical_trials(
-    condition: str, intervention: str | None = None, max_results: int = 10
+    condition: str,
+    intervention: str | None = None,
+    max_results: int = 10,
+    max_date: date | None = None,
 ) -> list[dict]:
-    """Search ClinicalTrials.gov v2 API for related trials."""
+    """Search ClinicalTrials.gov v2 API for related trials.
+
+    Args:
+        max_date: If provided, exclude trials that started after this date.
+    """
     query_parts = [condition]
     if intervention:
         query_parts.append(intervention)
@@ -182,7 +214,25 @@ async def search_clinical_trials(
             logger.warning("curl failed for ClinicalTrials.gov: %s", result.stderr)
             return []
         data = json.loads(result.stdout)
-        return _parse_ctgov_studies(data)
+        trials = _parse_ctgov_studies(data)
+
+        if max_date:
+            filtered = []
+            for trial in trials:
+                start = trial.get("start_date")
+                if not start:
+                    filtered.append(trial)
+                    continue
+                try:
+                    # start_date is YYYY-MM-DD or YYYY-MM or YYYY
+                    start_year = int(str(start)[:4])
+                    if start_year <= max_date.year:
+                        filtered.append(trial)
+                except (ValueError, TypeError):
+                    filtered.append(trial)
+            trials = filtered
+
+        return trials
     except Exception:
         logger.exception("ClinicalTrials.gov search failed")
         return []
@@ -206,8 +256,10 @@ def _parse_ctgov_studies(data: dict) -> list[dict]:
         phases = design.get("phases", [])
         phase = ", ".join(phases) if phases else "N/A"
 
-        # Status
+        # Status and start date
         status = status_mod.get("overallStatus", "")
+        start_date_struct = status_mod.get("startDateStruct", {})
+        start_date = start_date_struct.get("date", "")
 
         # Enrollment
         enrollment_info = design.get("enrollmentInfo", {})
@@ -226,6 +278,7 @@ def _parse_ctgov_studies(data: dict) -> list[dict]:
             "title": title,
             "phase": phase,
             "status": status,
+            "start_date": start_date,
             "enrollment": enrollment,
             "primary_outcome": primary_outcome,
             "sponsor": sponsor,
