@@ -613,7 +613,7 @@ class DocumentProcessor:
                         db, project_file_id, "failed", "Failed to download from S3"
                     )
                     return {"success": False, "error": "S3 download failed"}
-                logger.info(f"[Step 1/6] Download complete")
+                logger.info("[Step 1/6] Download complete")
 
                 # Step 2: Parse with Docling
                 logger.info(f"[Step 2/6] Parsing document with Docling (this may take several minutes for large PDFs on CPU)...")
