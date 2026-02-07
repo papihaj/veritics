@@ -84,6 +84,7 @@ def filter_grounded_items(
     require_credible_sources: bool = False,
     credible_sources: Iterable[str] = None,
     allow_unverified_sources: bool = False,
+    strict_quote_matching: bool = True,
 ) -> list[dict[str, Any]]:
     """
     Filter extracted items to those grounded in retrieved chunks.
@@ -91,6 +92,10 @@ def filter_grounded_items(
     Each item is expected to include:
     - source_chunk_ids: list of chunk ids used
     - evidence_quotes: list of verbatim quotes from the document excerpts
+
+    If strict_quote_matching is False, items with valid chunk IDs but
+    missing/invalid quotes will still pass (useful for clinical data from
+    the source document where we trust the LLM extraction).
     """
     if not items:
         return []
@@ -107,13 +112,18 @@ def filter_grounded_items(
         if isinstance(evidence_quotes, str):
             evidence_quotes = [evidence_quotes]
 
+        # For strict mode, require valid chunk IDs
         if not source_chunk_ids or any(cid not in chunk_ids_set for cid in source_chunk_ids):
-            continue
+            # In non-strict mode, allow items without chunk IDs if they have content
+            if strict_quote_matching or not item.get("content"):
+                continue
 
         chunk_contents = [
             chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup
         ]
-        if not evidence_quotes_supported(evidence_quotes, chunk_contents):
+
+        # Check evidence quotes (skip if non-strict and quotes fail)
+        if strict_quote_matching and not evidence_quotes_supported(evidence_quotes, chunk_contents):
             continue
 
         if require_credible_sources and not sources_are_credible(

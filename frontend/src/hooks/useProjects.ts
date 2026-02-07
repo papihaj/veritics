@@ -1,3 +1,4 @@
+import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { projectsApi, Project, ProjectDetail, KeyFinding, MoleculeData, ClinicalHighlight, StrategicHighlight, Risk, CreateProjectRequest, AssetSection } from '@/lib/api';
 
@@ -19,6 +20,13 @@ export function useProjects() {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (projectId: number) => projectsApi.delete(projectId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+
   return {
     projects: data ?? [],
     isLoading,
@@ -26,6 +34,8 @@ export function useProjects() {
     refetch,
     createProject: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
+    deleteProject: deleteMutation.mutateAsync,
+    isDeleting: deleteMutation.isPending,
   };
 }
 
@@ -106,6 +116,9 @@ export function useFileDelete(projectId: number) {
 }
 
 export function useFileStatus(projectId: number, fileId: number | null, enabled = true) {
+  const startTimeRef = React.useRef<number>(Date.now());
+  const MAX_POLL_DURATION_MS = 5 * 60 * 1000; // 5 minutes max polling time
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['fileStatus', projectId, fileId],
     queryFn: async () => {
@@ -117,11 +130,22 @@ export function useFileStatus(projectId: number, fileId: number | null, enabled 
       // Poll every 2 seconds if file is still processing
       const status = query.state.data?.status;
       if (status === 'pending' || status === 'processing') {
+        // Stop polling after max duration to prevent infinite loops
+        const elapsed = Date.now() - startTimeRef.current;
+        if (elapsed > MAX_POLL_DURATION_MS) {
+          console.warn(`File ${fileId} polling timeout after ${MAX_POLL_DURATION_MS / 1000}s`);
+          return false;
+        }
         return 2000;
       }
       return false;
     },
   });
+
+  // Reset start time when fileId changes
+  React.useEffect(() => {
+    startTimeRef.current = Date.now();
+  }, [fileId]);
 
   return {
     fileStatus: data,

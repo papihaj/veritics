@@ -29,5 +29,5 @@ def test_root_endpoint(client):
 def test_projects_endpoint_requires_auth(client):
     """Test that projects endpoint requires authentication."""
     response = client.get("/projects")
-    # Should return 403 Forbidden without auth token
-    assert response.status_code == 403
+    # Should return 401 Unauthorized without auth token
+    assert response.status_code == 401

@@ -73,3 +73,18 @@ class KeyFindingResponse(BaseModel):
     section_heading: str | None
     page: int | None
     source: str | None
+
+
+class AskQuestionRequest(BaseModel):
+    question: str
+    section: str | None = None
+
+
+class Citation(BaseModel):
+    source: str | None
+    page: int | None
+
+
+class AskQuestionResponse(BaseModel):
+    answer: str
+    citations: list[Citation]

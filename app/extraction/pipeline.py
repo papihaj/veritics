@@ -505,14 +505,20 @@ class DocumentProcessor:
 
                     # Get items from extracted data
                     items = extracted_data.get(config["result_key"], [])
+                    logger.info(f"[{category}] LLM returned {len(items)} raw items")
                     require_credible = category in ("commercial", "strategic")
+                    # Use strict quote matching only for categories that need source verification
+                    # Clinical, regulatory, manufacturing, IP, risk are from the source document
+                    strict_quotes = category in ("commercial", "strategic")
                     items = filter_grounded_items(
                         items,
                         top_chunks,
                         require_credible_sources=require_credible,
                         credible_sources=CREDIBLE_SOURCES,
                         allow_unverified_sources=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
+                        strict_quote_matching=strict_quotes,
                     )
+                    logger.info(f"[{category}] After grounding filter: {len(items)} items")
 
                     # Store each item as an insight
                     count = 0
@@ -599,15 +605,23 @@ class DocumentProcessor:
 
             try:
                 # Step 1: Download from S3
+                logger.info(f"[Step 1/6] Downloading file from S3: {project_file.s3_key}")
                 if not self.download_from_s3(project_file.s3_key, temp_path):
                     self._update_file_status(
                         db, project_file_id, "failed", "Failed to download from S3"
                     )
                     return {"success": False, "error": "S3 download failed"}
+                logger.info("[Step 1/6] Download complete")
 
                 # Step 2: Parse with Docling
+                logger.info(
+                    "[Step 2/6] Parsing document with Docling (this may take several minutes for large PDFs on CPU)..."
+                )
                 try:
                     structured_doc = self.parse_document(temp_path)
+                    logger.info(
+                        f"[Step 2/6] Parsing complete - {structured_doc.get('metadata', {}).get('page_count', 'unknown')} pages"
+                    )
                 except Exception as e:
                     self._update_file_status(
                         db, project_file_id, "failed", f"Parsing failed: {str(e)}"
@@ -615,8 +629,12 @@ class DocumentProcessor:
                     return {"success": False, "error": f"Document parsing failed: {str(e)}"}
 
                 # Step 3: Chunk the document
+                logger.info("[Step 3/6] Chunking document...")
                 try:
                     chunked_data = self.chunk_document(structured_doc)
+                    logger.info(
+                        f"[Step 3/6] Chunking complete - {len(chunked_data.get('chunks', []))} chunks created"
+                    )
                 except Exception as e:
                     self._update_file_status(
                         db, project_file_id, "failed", f"Chunking failed: {str(e)}"
@@ -639,8 +657,10 @@ class DocumentProcessor:
                 # Link document to project file
                 project_file.document_id = doc.id
                 db.commit()
+                logger.info(f"[Step 4/6] Document record created (id={doc.id})")
 
                 # Step 5: Vectorize and store
+                logger.info("[Step 5/6] Generating embeddings and storing in vector DB...")
                 try:
                     chunk_count = self.vectorize_and_store(
                         chunked_data,
@@ -648,6 +668,7 @@ class DocumentProcessor:
                         document_id=doc.id,
                         source=project_file.filename,
                     )
+                    logger.info(f"[Step 5/6] Vectorization complete - {chunk_count} chunks stored")
                 except Exception as e:
                     self._update_file_status(
                         db, project_file_id, "failed", f"Vectorization failed: {str(e)}"
@@ -657,16 +678,19 @@ class DocumentProcessor:
                 # Step 6: Extract insights using LLM
                 insights_count = {}
                 try:
-                    logger.info(f"Starting LLM insight extraction for project {project_id}...")
+                    logger.info(
+                        "[Step 6/6] Extracting insights with LLM (this may take a while)..."
+                    )
                     insights_count = self.extract_insights(project_id, project_file.filename)
-                    logger.info(f"LLM extraction complete: {insights_count}")
+                    logger.info(f"[Step 6/6] LLM extraction complete: {insights_count}")
                 except Exception as e:
                     # Don't fail the whole pipeline if LLM extraction fails
-                    logger.warning(f"LLM extraction failed (non-fatal): {e}")
+                    logger.warning(f"[Step 6/6] LLM extraction failed (non-fatal): {e}")
                     insights_count = {"error": str(e)}
 
                 # Update status to completed
                 self._update_file_status(db, project_file_id, "completed")
+                logger.info(f"✅ Document processing COMPLETE for file_id={project_file_id}")
 
                 return {
                     "success": True,
@@ -694,7 +718,25 @@ def process_document_async(project_file_id: int, project_id: int):
     Function to be called from FastAPI BackgroundTasks.
     Processes a document through the full pipeline.
     """
-    processor = DocumentProcessor()
-    result = processor.process_file(project_file_id, project_id)
-    logger.info(f"Document processing completed: {result}")
-    return result
+    logger.info(
+        f"Starting document processing for project_file_id={project_file_id}, project_id={project_id}"
+    )
+    try:
+        processor = DocumentProcessor()
+        result = processor.process_file(project_file_id, project_id)
+        logger.info(f"Document processing completed: {result}")
+        return result
+    except Exception as e:
+        logger.exception(f"Document processing failed for project_file_id={project_file_id}: {e}")
+        # Try to mark file as failed if possible
+        try:
+            db = SessionLocal()
+            project_file = db.query(ProjectFile).filter(ProjectFile.id == project_file_id).first()
+            if project_file and project_file.status not in ("completed", "failed"):
+                project_file.status = "failed"
+                project_file.error_message = f"Processing crashed: {str(e)}"
+                db.commit()
+            db.close()
+        except Exception as db_error:
+            logger.error(f"Failed to update file status after crash: {db_error}")
+        return {"success": False, "error": str(e)}
