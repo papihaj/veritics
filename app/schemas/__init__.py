@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import datetime
 from typing import Literal
 
@@ -88,3 +90,24 @@ class Citation(BaseModel):
 class AskQuestionResponse(BaseModel):
     answer: str
     citations: list[Citation]
+
+
+class CommentCreate(BaseModel):
+    content: str
+    category: str
+    file_id: int | None = None
+    parent_id: int | None = None
+
+
+class CommentResponse(BaseModel):
+    id: int
+    project_id: int
+    category: str
+    file_id: int | None
+    parent_id: int | None
+    user_id: str
+    user_email: str
+    content: str
+    created_at: datetime
+    updated_at: datetime | None
+    replies: list[CommentResponse] = []

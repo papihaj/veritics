@@ -408,6 +408,32 @@ Focus on extracting and summarizing:
 
 IMPORTANT: Transform raw data into readable summaries. Include specific numbers and projections where available."""
 
+DOCUMENT_CLASSIFICATION_PROMPT = """You are a pharmaceutical document classifier. Given the following document filename and content preview, classify it into one or more categories.
+
+Filename: {filename}
+
+Content preview:
+{content_preview}
+
+Return a JSON object with:
+- "categories": a list of applicable categories from: ["Clinical", "Regulatory", "Manufacturing", "IP", "Commercial", "Other"]
+- "confidence": a number from 0 to 1 indicating how confident you are
+
+Return ONLY the JSON object, no other text."""
+
+KEY_FINDINGS_SUMMARY_PROMPT = """You are a pharmaceutical diligence analyst. Summarize the following key findings into clear, concise items.
+
+Raw findings:
+{items_json}
+
+Return a JSON object with:
+- "items": a list of objects, each with:
+  - "title": a short title for the finding
+  - "content": a clear summary of the finding
+  - "importance": "high", "medium", or "low"
+
+Return ONLY the JSON object, no other text."""
+
 
 def build_context_from_chunks(chunks: list[dict[str, Any]], max_tokens: int = 4000) -> str:
     """Build a context string from retrieved chunks."""
