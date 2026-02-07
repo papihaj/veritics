@@ -218,7 +218,9 @@ Please extract clinical highlights in JSON format:
 ### NEGATIVE CONSTRAINTS:
 - DO NOT use introductory phrases like "The document states that..."
 - DO NOT copy paste whole paragraphs.
-- DO NOT use conversational filler."""
+- DO NOT use conversational filler.
+- DO NOT include competitive landscape analysis, competitor drugs, market positioning, or commercial comparisons. Those belong in the Competitive Analysis section, not here.
+- ONLY extract data from the drug's OWN clinical trials (efficacy, safety, endpoints, patient populations)."""
 
 
 STRATEGIC_EXTRACTION_PROMPT = """You are a biotech strategy consultant. Based on the following document excerpts, identify strategic insights and business considerations.

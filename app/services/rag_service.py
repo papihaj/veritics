@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -105,6 +106,20 @@ def _search_chunks(
 
     all_chunks.sort(key=lambda x: x["distance"])
     return all_chunks
+
+
+_COMPETITIVE_KEYWORDS = re.compile(
+    r"\b(competitor|competitive landscape|market share|competing|rival|"
+    r"differentiation|market positioning|vs\b|versus|compared to other|"
+    r"other (?:drugs|therapies|treatments|companies)|landscape analysis)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_competitive_content(title: str | None, content: str | None) -> bool:
+    """Return True if the insight text is primarily about competitive analysis."""
+    text = f"{title or ''} {content or ''}"
+    return bool(_COMPETITIVE_KEYWORDS.search(text))
 
 
 def _filter_stored_insights(insights: list[ProjectInsight]) -> list[ProjectInsight]:
@@ -513,6 +528,8 @@ def get_clinical_highlights(
     )
 
     insights = _filter_stored_insights(insights)
+    # Exclude competitive-themed insights that were mis-categorised as clinical
+    insights = [ins for ins in insights if not _is_competitive_content(ins.title, ins.content)]
     if insights:
         return (
             [
@@ -631,6 +648,9 @@ def get_asset_sections(
     category_items: dict[str, list[dict[str, Any]]] = {}
     for ins in insights:
         cat = ins.category
+        # Reclassify competitive-themed insights out of clinical
+        if cat == "clinical" and _is_competitive_content(ins.title, ins.content):
+            cat = "competitive"
         if cat not in category_items:
             category_items[cat] = []
 
