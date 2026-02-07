@@ -317,7 +317,12 @@ Focus on extracting and summarizing:
 - CMC regulatory considerations
 - International regulatory plans
 
-IMPORTANT: Transform raw data into readable summaries. Do not include raw table formatting or placeholder text like "[not finalized]". If information is incomplete or pending, describe what is known and what is pending."""
+IMPORTANT:
+- Transform raw data into readable summaries. Do not include raw table formatting or placeholder text like "[not finalized]".
+- If information is incomplete or pending, describe what is known and what is pending.
+- SKIP any excerpts that are just tables of contents, page headers, section labels, or document metadata — they contain no actionable information.
+- Do NOT create items from boilerplate text like "Life Cycle Knowledge Information", "Final Risk Assessment: API none", or redaction notices.
+- If the excerpts contain no real regulatory information, return {{"items": []}}."""
 
 
 MANUFACTURING_EXTRACTION_PROMPT = """You are a pharmaceutical manufacturing and CMC expert. Based on the following document excerpts, extract manufacturing and chemistry information.
@@ -347,7 +352,11 @@ Focus on extracting and summarizing:
 - Supply chain and sourcing strategy
 - Manufacturing site information
 
-IMPORTANT: Transform raw data into readable summaries. Do not include raw table formatting. Describe processes and specifications in plain language."""
+IMPORTANT:
+- Transform raw data into readable summaries. Do not include raw table formatting. Describe processes and specifications in plain language.
+- SKIP any excerpts that are just tables of contents, page headers, section labels, or document metadata.
+- Do NOT create items from boilerplate text like "Life Cycle Knowledge Information", "Final Risk Assessment: API none", or redaction notices.
+- If the excerpts contain no real manufacturing information, return {{"items": []}}."""
 
 
 IP_EXTRACTION_PROMPT = """You are a pharmaceutical intellectual property expert. Based on the following document excerpts, extract IP and patent information.
@@ -376,7 +385,11 @@ Focus on extracting and summarizing:
 - Licensing agreements and terms
 - Trade secret protections
 
-IMPORTANT: Transform raw data into readable summaries. Clearly state patent numbers, dates, and coverage in plain language."""
+IMPORTANT:
+- Transform raw data into readable summaries. Clearly state patent numbers, dates, and coverage in plain language.
+- SKIP any excerpts that are just tables of contents, page headers, section labels, or document metadata.
+- Do NOT create items from boilerplate text or redaction notices.
+- If the excerpts contain no real IP information, return {{"items": []}}."""
 
 
 COMMERCIAL_EXTRACTION_PROMPT = """You are a pharmaceutical commercial strategy expert. Based on the following document excerpts, extract commercial and market information.
@@ -406,7 +419,11 @@ Focus on extracting and summarizing:
 - Partnership and distribution plans
 - Revenue projections and market share
 
-IMPORTANT: Transform raw data into readable summaries. Include specific numbers and projections where available."""
+IMPORTANT:
+- Transform raw data into readable summaries. Include specific numbers and projections where available.
+- SKIP any excerpts that are just tables of contents, page headers, section labels, or document metadata.
+- Do NOT create items from boilerplate text or redaction notices.
+- If the excerpts contain no real commercial information, return {{"items": []}}."""
 
 DOCUMENT_CLASSIFICATION_PROMPT = """You are a pharmaceutical document classifier. Given the following document filename and content preview, classify it into one or more categories.
 
@@ -423,26 +440,74 @@ Return ONLY the JSON object, no other text."""
 
 KEY_FINDINGS_SUMMARY_PROMPT = """You are a pharmaceutical diligence analyst. Summarize the following key findings into clear, concise items.
 
+Each raw finding has an "id" field — you MUST include the same "id" in your output so we can match summaries back to their source.
+
 Raw findings:
 {items_json}
 
 Return a JSON object with:
 - "items": a list of objects, each with:
-  - "title": a short title for the finding
-  - "content": a clear summary of the finding
-  - "importance": "high", "medium", or "low"
+  - "id": the EXACT id from the raw finding (integer)
+  - "summary": a clear, readable 1-3 sentence summary of the finding. Remove any OCR artifacts, page numbers, redaction notices, or gibberish. If the raw text is mostly noise, write "No actionable finding" instead.
+  - "confidence": "high" if the finding contains clear factual content, "medium" if partially useful, "low" if mostly noise
+
+IMPORTANT RULES:
+- Strip out OCR artifacts like random numbers, dates in odd formats, redaction notices (e.g. "Page(s) has been Withheld"), and document metadata noise
+- Transform raw table fragments into readable prose
+- If the raw content is unintelligible or just document boilerplate, set confidence to "low"
+- Each summary should be a complete, useful insight that a pharma executive could act on
 
 Return ONLY the JSON object, no other text."""
 
 
+def _clean_chunk_content(text: str) -> str:
+    """Remove common OCR artifacts and document noise from chunk text before sending to LLM."""
+    import re
+
+    # Remove redaction/withholding notices (full line)
+    text = re.sub(r".*Page\(s\) has been Withheld.*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r".*Withheld in Full as b\d.*", "", text, flags=re.IGNORECASE)
+    # Remove long numeric/alphanumeric ID strings (e.g. "092342 19200300 1001 1 1300101")
+    text = re.sub(r"\b[\d\s]{10,}\b", " ", text)
+    # Remove standalone date-time stamps like "Date: 2017 07 27 160248 0100 135"
+    text = re.sub(r"Date:\s*[\d\s\-:]+", "", text, flags=re.IGNORECASE)
+    # Remove "page X of Y" / "page X of Chapter Y" references
+    text = re.sub(r"page\s+\d+\s+of\s+\w+", "", text, flags=re.IGNORECASE)
+    # Remove TOC-style entries: "Chapter VI", "Section VIII", roman numeral references
+    text = re.sub(r"\bChapter\s+[IVXLCDM]+\b", "", text, flags=re.IGNORECASE)
+    # Remove "Life Cycle Knowledge Information" boilerplate
+    text = re.sub(r"Life Cycle Knowledge Information/?.*?(?=\.|$)", "", text, flags=re.IGNORECASE)
+    # Remove "Final Risk Assessment:" followed by short labels
+    text = re.sub(
+        r"Final Risk Assessment:?\s*(?:API|Drug product|Process|Facilities|Drug)\s*\w*",
+        "", text, flags=re.IGNORECASE,
+    )
+    # Remove signature-like patterns (e.g. "Suong T. ( Tran-S")
+    text = re.sub(r"\b[A-Z][a-z]+\s+[A-Z]\.\s*\(\s*\w+-\w*", "", text)
+    # Remove "none" placeholders from table fragments like "API none Drug product none"
+    text = re.sub(r"\b\w+\s+none\b", "", text, flags=re.IGNORECASE)
+    # Remove "immediately following this page" boilerplate
+    text = re.sub(r"immediately following this page", "", text, flags=re.IGNORECASE)
+    # Remove CCI/TS markers
+    text = re.sub(r"\(CCI/TS\)", "", text, flags=re.IGNORECASE)
+    # Collapse excessive whitespace
+    text = re.sub(r"\s+", " ", text).strip()
+
+    return text
+
+
 def build_context_from_chunks(chunks: list[dict[str, Any]], max_tokens: int = 4000) -> str:
-    """Build a context string from retrieved chunks."""
+    """Build a context string from retrieved chunks, cleaning noise from each chunk."""
     context_parts = []
     estimated_tokens = 0
 
     for chunk in chunks:
-        content = chunk.get("content", "")
+        content = _clean_chunk_content(chunk.get("content", ""))
         metadata = chunk.get("metadata", {})
+
+        # Skip chunks that are mostly noise after cleaning
+        if len(content) < 20:
+            continue
 
         # Rough token estimate (4 chars per token)
         chunk_tokens = len(content) // 4

@@ -80,38 +80,80 @@ class DocumentChunker:
         return table_text
 
     def extract_key_findings(self, sections: list) -> list:
-        """Extract key findings from document sections."""
+        """Extract key findings from document sections.
+
+        Uses phrase-level matching to avoid false positives from broad keywords
+        matching TOC entries or boilerplate headers. Also requires a minimum
+        amount of substantive content in the section.
+        """
         key_findings = []
-        key_keywords = [
-            "summary",
-            "conclusion",
+
+        # Phrase-level patterns that indicate substantive findings sections
+        key_phrases = [
+            "executive summary",
+            "summary of",
+            "conclusions",
             "recommendation",
-            "finding",
-            "result",
-            "safety",
-            "efficacy",
-            "key",
-            "important",
+            "key findings",
+            "key results",
+            "principal findings",
+            "study results",
+            "efficacy results",
+            "safety results",
+            "safety summary",
+            "efficacy summary",
+            "clinical summary",
+            "benefit-risk",
+            "overall conclusion",
+            "important safety",
+            "primary endpoint",
+            "secondary endpoint",
         ]
+
+        # Headings to explicitly skip (TOC, boilerplate, metadata)
+        skip_patterns = [
+            "table of contents",
+            "life cycle",
+            "risk assessment:",
+            "list of",
+            "glossary",
+            "abbreviations",
+            "references",
+            "appendix",
+            "signature",
+        ]
+
+        # Minimum token count for a section to be considered a real finding
+        min_content_tokens = 50
 
         for section in sections:
             heading = section.get("heading", "").lower()
-            # Check if section is likely a summary/findings section
-            if any(keyword in heading for keyword in key_keywords):
-                if section.get("content_blocks"):
-                    text_blocks = [
-                        block.get("text", "")
-                        for block in section["content_blocks"]
-                        if block.get("type") == "text"
-                    ]
-                    if text_blocks:
-                        key_findings.append(
-                            {
-                                "section_id": section.get("id"),
-                                "section_heading": section.get("heading"),
-                                "content": " ".join(text_blocks),
-                            }
-                        )
+
+            # Skip TOC / boilerplate headings
+            if any(skip in heading for skip in skip_patterns):
+                continue
+
+            # Check if section matches a key finding phrase
+            if not any(phrase in heading for phrase in key_phrases):
+                continue
+
+            if section.get("content_blocks"):
+                text_blocks = [
+                    block.get("text", "")
+                    for block in section["content_blocks"]
+                    if block.get("type") == "text"
+                ]
+                combined = " ".join(text_blocks).strip()
+
+                # Require minimum substantive content
+                if combined and self.count_tokens(combined) >= min_content_tokens:
+                    key_findings.append(
+                        {
+                            "section_id": section.get("id"),
+                            "section_heading": section.get("heading"),
+                            "content": combined,
+                        }
+                    )
 
         return key_findings
 

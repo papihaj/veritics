@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { TopBar } from "@/components/layout/TopBar";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -174,20 +174,35 @@ function FileTableRow({
   onCategoriesUpdate: () => void;
 }) {
   const [isUpdatingCategories, setIsUpdatingCategories] = useState(false);
-  const { fileStatus } = useFileStatus(
+  const [extracting, setExtracting] = useState(false);
+
+  // Enable polling when file is processing OR when we just triggered extraction
+  const shouldPoll = file.status === "pending" || file.status === "processing" || extracting;
+  const { fileStatus, refetch: refetchStatus } = useFileStatus(
     projectId,
     file.id,
-    file.status === "pending" || file.status === "processing"
+    shouldPoll
   );
 
   const currentStatus = fileStatus?.status ?? file.status;
   const currentFile = fileStatus ?? file;
   const categories = (fileStatus?.categories ?? file.categories ?? []) as DocumentCategory[];
 
+  // Stop local extracting flag once backend confirms completed/failed
+  useEffect(() => {
+    if (extracting && currentStatus !== "processing" && currentStatus !== "pending") {
+      setExtracting(false);
+      onCategoriesUpdate(); // Refresh project data to pick up new insights
+    }
+  }, [extracting, currentStatus]);
+
   const handleUpdateCategories = async (newCategories: DocumentCategory[]) => {
     setIsUpdatingCategories(true);
     try {
-      await projectsApi.updateFileCategories(projectId, file.id, newCategories);
+      const result = await projectsApi.updateFileCategories(projectId, file.id, newCategories);
+      if (result.status === "processing") {
+        setExtracting(true);
+      }
       onCategoriesUpdate();
     } catch (error) {
       console.error("Failed to update categories:", error);
@@ -367,6 +382,52 @@ function KeyFindingsSection({ projectId }: { projectId: number }) {
   );
 }
 
+const PROCESSING_MESSAGES = [
+  "Analyzing your documents... this may take a minute or two.",
+  "Grab a coffee -- our AI is reading the fine print so you don't have to.",
+  "Did you know? The average FDA review takes 12 months. We're a bit faster.",
+  "Extracting insights... even our LLM needs a moment to digest 200-page PDFs.",
+  "Still crunching... unlike clinical trials, this won't take years.",
+  "Almost there... cross-referencing molecules, patents, and regulatory data.",
+];
+
+function ProcessingToast({ files }: { files: ProjectFile[] }) {
+  const [messageIndex, setMessageIndex] = useState(0);
+  const isProcessing = files.some(
+    (f) => f.status === "pending" || f.status === "processing"
+  );
+
+  useEffect(() => {
+    if (!isProcessing) return;
+    // Pick a random starting message
+    setMessageIndex(Math.floor(Math.random() * PROCESSING_MESSAGES.length));
+
+    const interval = setInterval(() => {
+      setMessageIndex((prev) => (prev + 1) % PROCESSING_MESSAGES.length);
+    }, 30_000);
+
+    return () => clearInterval(interval);
+  }, [isProcessing]);
+
+  if (!isProcessing) return null;
+
+  return (
+    <div className="fixed bottom-6 right-6 z-50 max-w-sm animate-slide-up">
+      <div className="bg-white border border-gray-200 rounded-xl shadow-lg p-4 flex items-start gap-3">
+        <div className="mt-0.5">
+          <Loader2 className="w-5 h-5 animate-spin text-primary" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-gray-900">Processing Documents</p>
+          <p className="text-xs text-gray-500 mt-1 transition-all duration-500">
+            {PROCESSING_MESSAGES[messageIndex]}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function ProjectDetail() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
@@ -535,6 +596,8 @@ export default function ProjectDetail() {
           </GlassCard>
         </div>
       </main>
+
+      <ProcessingToast files={project.files} />
     </div>
   );
 }

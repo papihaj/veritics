@@ -226,9 +226,17 @@ async def update_file_categories(
         categories = [c for c in categories if c in valid_categories]
 
         project_file.categories = categories
+
+        # If file is already processed and has categories, kick off insights extraction
+        will_extract = (
+            categories and project_file.status == "completed" and project_file.document_id
+        )
+        if will_extract:
+            project_file.status = "processing"
+
         db.commit()
 
-        if categories and project_file.status == "completed" and project_file.document_id:
+        if will_extract:
             background_tasks.add_task(
                 process_insights_async,
                 project_file_id=project_file.id,
@@ -238,6 +246,7 @@ async def update_file_categories(
         return {
             "file_id": file_id,
             "categories": categories,
+            "status": project_file.status,
             "message": "Categories updated successfully",
         }
     except HTTPException:

@@ -53,6 +53,14 @@ env_path = Path(__file__).parent.parent.parent / ".env"
 load_dotenv(env_path)
 
 
+def _clean_raw_content(text: str) -> str:
+    """Clean OCR artifacts and document noise from raw chunk text."""
+    # Reuse the same cleaning logic from llm_client
+    from app.intelligence.llm_client import _clean_chunk_content
+
+    return _clean_chunk_content(text)
+
+
 class DocumentProcessor:
     """
     Orchestrates the full document processing pipeline:
@@ -658,7 +666,29 @@ class DocumentProcessor:
                         logger.error(f"LLM extraction error for {category}: {e}")
                         insights_count[category] = 0
 
+            # Deduplicate: if two categories produced the same content,
+            # keep only the first occurrence (by insertion order).
+            seen_content: set[str] = set()
+            deduped_insights: list[dict[str, Any]] = []
             for item in all_insights:
+                # Normalize for comparison: lowercase, strip whitespace
+                content_key = item["content"].strip().lower()
+                if content_key in seen_content:
+                    # Decrement the count for the duplicate's category
+                    insights_count[item["category"]] = max(
+                        0, insights_count.get(item["category"], 1) - 1
+                    )
+                    continue
+                seen_content.add(content_key)
+                deduped_insights.append(item)
+
+            if len(all_insights) != len(deduped_insights):
+                logger.info(
+                    f"Deduplicated {len(all_insights) - len(deduped_insights)} "
+                    f"cross-category duplicate insights for project {project_id}"
+                )
+
+            for item in deduped_insights:
                 insight = ProjectInsight(
                     project_id=project_id,
                     category=item["category"],
@@ -763,9 +793,12 @@ class DocumentProcessor:
                     for item in items:
                         try:
                             item_id = int(item.get("id"))
-                            summary = (item.get("summary") or "").strip()
-                            confidence = item.get("confidence", "medium")
-                            if summary:
+                            # Accept "summary" or "content" field from LLM
+                            summary = (
+                                item.get("summary") or item.get("content") or ""
+                            ).strip()
+                            confidence = item.get("confidence", item.get("importance", "medium"))
+                            if summary and confidence != "low":
                                 summaries[item_id] = {
                                     "summary": summary,
                                     "confidence": confidence,
@@ -782,12 +815,15 @@ class DocumentProcessor:
                 summary_data = summaries.get(c.id)
                 metadata = c.chunk_metadata or {}
 
-                # Use summary if available, otherwise truncate raw content
+                # Use summary if available, otherwise clean and truncate raw content
                 if summary_data:
                     content = summary_data["summary"]
                     importance = "high" if summary_data["confidence"] == "high" else "medium"
                 else:
-                    content = c.content[:500]
+                    content = _clean_raw_content(c.content[:500])
+                    if not content or len(content) < 20:
+                        # Skip findings that are just noise after cleaning
+                        continue
                     importance = "medium"
 
                 insight = ProjectInsight(
@@ -999,9 +1035,16 @@ class DocumentProcessor:
 
             categories = project_file.categories or []
             if not categories:
+                # Nothing to extract — restore completed status
+                if project_file.status == "processing":
+                    project_file.status = "completed"
+                    db.commit()
                 return {"success": False, "skipped": "no_categories"}
 
             if not project_file.document_id:
+                if project_file.status == "processing":
+                    project_file.status = "completed"
+                    db.commit()
                 return {"success": False, "error": "Document not processed yet"}
 
             insights_count = self.extract_insights(
@@ -1011,6 +1054,11 @@ class DocumentProcessor:
             key_findings_count = self.extract_key_findings(project_id, project_file.filename)
             insights_count["key_finding"] = key_findings_count
 
+            # Mark file as completed now that insights are extracted
+            project_file.status = "completed"
+            project_file.processed_at = datetime.utcnow()
+            db.commit()
+
             return {
                 "success": True,
                 "document_id": project_file.document_id,
@@ -1018,6 +1066,15 @@ class DocumentProcessor:
             }
         except Exception as e:
             logger.error(f"Error in process_insights_for_file: {e}")
+            # Mark as failed so the UI stops showing "processing"
+            try:
+                project_file = db.query(ProjectFile).filter(ProjectFile.id == project_file_id).first()
+                if project_file and project_file.status == "processing":
+                    project_file.status = "failed"
+                    project_file.error_message = f"Insights extraction failed: {str(e)}"
+                    db.commit()
+            except Exception:
+                pass
             return {"success": False, "error": str(e)}
         finally:
             db.close()

@@ -501,7 +501,7 @@ export const projectsApi = {
     projectId: number,
     fileId: number,
     categories: DocumentCategory[]
-  ): Promise<{ file_id: number; categories: DocumentCategory[]; message: string }> {
+  ): Promise<{ file_id: number; categories: DocumentCategory[]; status: string; message: string }> {
     const response = await fetchWithAuth(`/projects/${projectId}/files/${fileId}/categories`, {
       method: 'PATCH',
       body: JSON.stringify(categories),

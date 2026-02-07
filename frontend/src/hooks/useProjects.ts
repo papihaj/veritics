@@ -142,10 +142,18 @@ export function useFileStatus(projectId: number, fileId: number | null, enabled 
     },
   });
 
-  // Reset start time when fileId changes
+  // Reset start time when fileId changes or when polling resumes
+  const currentStatus = data?.status;
   React.useEffect(() => {
     startTimeRef.current = Date.now();
   }, [fileId]);
+
+  // Reset the polling timer when status transitions back to processing
+  React.useEffect(() => {
+    if (currentStatus === 'pending' || currentStatus === 'processing') {
+      startTimeRef.current = Date.now();
+    }
+  }, [currentStatus]);
 
   return {
     fileStatus: data,
