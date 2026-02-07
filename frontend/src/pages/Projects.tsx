@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { TopBar } from "@/components/layout/TopBar";
-import { Folder, Plus, Clock, TrendingUp, Users, ArrowRight, Loader2 } from "lucide-react";
+import { Folder, Plus, Clock, TrendingUp, Users, ArrowRight, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +13,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useProjects } from "@/hooks/useProjects";
 import { Project, TeamMember } from "@/lib/api";
 
@@ -112,17 +122,46 @@ function TeamAvatars({ members }: { members: TeamMember[] }) {
   );
 }
 
-function ProjectCard({ project, onClick }: { project: Project; onClick: () => void }) {
+function ProjectCard({ 
+  project, 
+  onClick, 
+  onDelete,
+  isDeleting,
+}: { 
+  project: Project; 
+  onClick: () => void;
+  onDelete: () => void;
+  isDeleting: boolean;
+}) {
   const status = project.status || "active";
   const lastUpdated = project.updated_at || project.created_at;
 
+  const handleDelete = (e: React.MouseEvent) => {
+    e.stopPropagation(); // Prevent card click navigation
+    onDelete();
+  };
+
   return (
     <div
-      className="bg-white rounded-2xl border border-slate-200 p-6 cursor-pointer transition-all hover:shadow-lg hover:border-slate-300"
+      className="bg-white rounded-2xl border border-slate-200 p-6 cursor-pointer transition-all hover:shadow-lg hover:border-slate-300 relative group"
       onClick={onClick}
     >
+      {/* Delete button - appears on hover */}
+      <button
+        onClick={handleDelete}
+        disabled={isDeleting}
+        className="absolute top-4 right-4 p-2 rounded-lg bg-red-50 text-red-600 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-100 disabled:opacity-50"
+        title="Delete project"
+      >
+        {isDeleting ? (
+          <Loader2 className="w-4 h-4 animate-spin" />
+        ) : (
+          <Trash2 className="w-4 h-4" />
+        )}
+      </button>
+
       {/* Header: Name + Status */}
-      <div className="flex items-start justify-between mb-3">
+      <div className="flex items-start justify-between mb-3 pr-10">
         <h3 className="text-xl font-bold text-slate-900 tracking-tight">{project.name}</h3>
         <StatusBadge status={status} />
       </div>
@@ -249,8 +288,10 @@ function CreateProjectDialog({
 
 export default function Projects() {
   const navigate = useNavigate();
-  const { projects, isLoading, createProject, isCreating } = useProjects();
+  const { projects, isLoading, createProject, isCreating, deleteProject, isDeleting } = useProjects();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
 
   const handleCreateProject = async (name: string, description: string) => {
     try {
@@ -259,6 +300,23 @@ export default function Projects() {
       navigate(`/projects/${newProject.id}`);
     } catch (error) {
       console.error("Failed to create project:", error);
+    }
+  };
+
+  const handleDeleteClick = (project: Project) => {
+    setProjectToDelete(project);
+    setDeleteDialogOpen(true);
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (projectToDelete) {
+      try {
+        await deleteProject(projectToDelete.id);
+        setDeleteDialogOpen(false);
+        setProjectToDelete(null);
+      } catch (error) {
+        console.error("Failed to delete project:", error);
+      }
     }
   };
 
@@ -311,6 +369,8 @@ export default function Projects() {
                   key={project.id}
                   project={project}
                   onClick={() => navigate(`/projects/${project.id}`)}
+                  onDelete={() => handleDeleteClick(project)}
+                  isDeleting={isDeleting && projectToDelete?.id === project.id}
                 />
               ))}
             </div>
@@ -324,6 +384,34 @@ export default function Projects() {
         onSubmit={handleCreateProject}
         isCreating={isCreating}
       />
+
+      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Project</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete "{projectToDelete?.name}"? This will permanently delete all files, 
+              insights, and analysis data associated with this project. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setProjectToDelete(null)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteConfirm}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {isDeleting ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                "Delete Project"
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

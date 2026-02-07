@@ -3,6 +3,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.db.schema import ProjectFile, ProjectInsight
+from app.extraction.vectorizer import get_vectorizer
+from app.intelligence.llm_client import build_context_from_chunks, get_llm_client
+from app.models.chroma_client import get_chroma_client
 
 # ---------------------------------------------------------------------------
 # Static metadata used by get_asset_sections
@@ -36,6 +39,19 @@ ASSET_CATEGORY_INFO = {
         "name": "Risk Analysis",
         "description": "Identified risks, concerns, and mitigation strategies",
     },
+}
+
+CHATBOT_SECTION_KEYWORDS = {
+    "Program Overview & Corporate": ["program overview", "corporate", "company overview"],
+    "Preclinical/Biology": ["preclinical", "biology", "in vitro", "in vivo"],
+    "Nonclinical/Toxicology": ["nonclinical", "toxicology", "tox", "safety pharmacology"],
+    "CMC": ["cmc", "chemistry", "manufacturing", "controls", "formulation"],
+    "Clinical": ["clinical", "trial", "phase"],
+    "Regulatory": ["regulatory", "fda", "ema", "submission", "nda", "bla"],
+    "Intellectual Property": ["intellectual property", "ip", "patent", "exclusivity"],
+    "Legal / Corporate": ["legal", "corporate", "agreement", "contract"],
+    "Manufacturing/CMO/Supply Chain": ["manufacturing", "cmo", "supply chain", "vendor"],
+    "Commercial/Market": ["commercial", "market", "pricing", "reimbursement"],
 }
 
 
@@ -124,6 +140,97 @@ def _get_project_insight_status(db: Session, project_id: int) -> str:
     if not _project_has_any_tags(db, project_id):
         return "awaiting_tags"
     return "ready"
+
+
+def _matches_section(section: str, section_heading: str | None) -> bool:
+    if not section:
+        return True
+    if not section_heading:
+        return False
+
+    normalized_heading = section_heading.lower()
+    normalized_section = section.lower()
+    if normalized_section in normalized_heading:
+        return True
+
+    keywords = CHATBOT_SECTION_KEYWORDS.get(section, [])
+    return any(keyword in normalized_heading for keyword in keywords)
+
+
+def _filter_chunks_by_section(chunks: list[dict[str, Any]], section: str) -> list[dict[str, Any]]:
+    if not section or section.lower() == "all sections":
+        return chunks
+
+    filtered = []
+    for chunk in chunks:
+        metadata = chunk.get("metadata") or {}
+        if _matches_section(section, metadata.get("section_heading")):
+            filtered.append(chunk)
+    return filtered
+
+
+def _build_citations(chunks: list[dict[str, Any]], limit: int = 5) -> list[dict[str, Any]]:
+    citations = []
+    seen: set[tuple[str | None, int | None]] = set()
+
+    for chunk in chunks:
+        metadata = chunk.get("metadata") or {}
+        source = metadata.get("source")
+        page_value = metadata.get("start_page")
+        page = None
+        if page_value is not None:
+            try:
+                page = int(page_value)
+            except (TypeError, ValueError):
+                page = None
+
+        key = (source, page)
+        if key in seen:
+            continue
+        seen.add(key)
+        citations.append({"source": source, "page": page})
+        if len(citations) >= limit:
+            break
+
+    return citations
+
+
+def _search_chunks(
+    project_id: int,
+    queries: list[str],
+    chroma_client,
+    vectorizer,
+    n_results: int = 12,
+) -> list[dict[str, Any]]:
+    """Run semantic search for the project and return deduplicated chunks."""
+    seen_ids: set[str] = set()
+    all_chunks: list[dict[str, Any]] = []
+
+    for query in queries:
+        try:
+            results = chroma_client.search_by_text(
+                query_text=query,
+                vectorizer=vectorizer,
+                n_results=n_results,
+                where={"project_id": str(project_id)},
+            )
+            if not results.get("ids") or not results["ids"][0]:
+                continue
+            for i in range(len(results["ids"][0])):
+                chunk_id = results["ids"][0][i]
+                if chunk_id not in seen_ids:
+                    seen_ids.add(chunk_id)
+                    all_chunks.append({
+                        "id": chunk_id,
+                        "content": results["documents"][0][i],
+                        "metadata": results["metadatas"][0][i] or {},
+                        "distance": results["distances"][0][i],
+                    })
+        except Exception:
+            continue
+
+    all_chunks.sort(key=lambda x: x["distance"])
+    return all_chunks
 
 
 # ---------------------------------------------------------------------------
@@ -446,3 +553,49 @@ def get_asset_sections(
         ],
         "ready",
     )
+
+
+def answer_question(
+    db: Session,
+    project_id: int,
+    question: str,
+    section: str,
+) -> tuple[str, list[dict[str, Any]]]:
+    vectorizer = get_vectorizer()
+    chroma_client = get_chroma_client()
+
+    raw_chunks = _search_chunks(
+        project_id,
+        [question],
+        chroma_client,
+        vectorizer,
+        n_results=12,
+    )
+
+    section_chunks = _filter_chunks_by_section(raw_chunks, section)
+    if not section_chunks:
+        return (
+            "I could not find sources for that section yet. Try another section or upload more documents.",
+            [],
+        )
+
+    top_chunks = section_chunks[:10]
+    context = build_context_from_chunks(top_chunks)
+    llm = get_llm_client()
+
+    prompt = (
+        "You are a pharma diligence analyst. Answer the user question using only the "
+        "document excerpts. If the answer is not present, say you could not find it in the "
+        "current section sources. Keep the answer concise and factual.\n\n"
+        f"QUESTION: {question}\n\n"
+        f"DOCUMENT EXCERPTS:\n{context}\n"
+    )
+
+    answer = (llm.generate(prompt) or "").strip()
+    if not answer:
+        answer = (
+            "I could not find enough information in the selected section to answer that question."
+        )
+
+    citations = _build_citations(top_chunks)
+    return answer, citations

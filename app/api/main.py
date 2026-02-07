@@ -1,7 +1,12 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.endpoints import auth, files, projects
+
+# Reduce noise from httpx (Supabase auth requests)
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 app = FastAPI(title="Diligence Blank API")
 
