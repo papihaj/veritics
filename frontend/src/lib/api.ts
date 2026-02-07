@@ -384,6 +384,54 @@ export interface CreateCommentRequest {
   parent_id?: number;
 }
 
+// Benchmark types
+export interface PubMedArticle {
+  pmid: string;
+  title: string;
+  authors: string[];
+  journal: string;
+  year: string;
+  abstract: string;
+  mesh_terms: string[];
+  doi: string;
+}
+
+export interface ClinicalTrialEntry {
+  nct_id: string;
+  title: string;
+  phase: string;
+  status: string;
+  enrollment: number | null;
+  primary_outcome: string;
+  sponsor: string;
+}
+
+export interface BenchmarkData {
+  status: string;
+  pubmed_articles: PubMedArticle[];
+  clinical_trials: ClinicalTrialEntry[];
+  molecule_context: {
+    name?: string;
+    indication?: string;
+    mechanism?: string;
+    phase?: string;
+    target?: string;
+  } | null;
+}
+
+export interface RiskByArea {
+  area: string;
+  score: number;
+}
+
+export interface DecisionMetrics {
+  status: string;
+  risk_score: number | null;
+  regulatory_readiness: number | null;
+  data_completeness: number | null;
+  risk_by_area: RiskByArea[];
+}
+
 // Projects API
 export const projectsApi = {
   async create(data: CreateProjectRequest): Promise<Project> {
@@ -551,6 +599,20 @@ export const projectsApi = {
 
   async getCommentCounts(projectId: number): Promise<{ counts: Record<string, number> }> {
     const response = await fetchWithAuth(`/projects/${projectId}/comments/counts`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getBenchmarks(projectId: number): Promise<BenchmarkData> {
+    const response = await fetchWithAuth(`/projects/${projectId}/benchmarks`, {
+      method: 'GET',
+    });
+    return response.json();
+  },
+
+  async getDecisionMetrics(projectId: number): Promise<DecisionMetrics> {
+    const response = await fetchWithAuth(`/projects/${projectId}/decision_metrics`, {
       method: 'GET',
     });
     return response.json();

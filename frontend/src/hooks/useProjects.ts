@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { projectsApi, Project, ProjectDetail, KeyFinding, MoleculeData, ClinicalHighlight, StrategicHighlight, Risk, CreateProjectRequest, AssetSection, CreateCommentRequest } from '@/lib/api';
+import { projectsApi, Project, ProjectDetail, KeyFinding, MoleculeData, ClinicalHighlight, StrategicHighlight, Risk, CreateProjectRequest, AssetSection, CreateCommentRequest, BenchmarkData, DecisionMetrics } from '@/lib/api';
 
 export function useProjects() {
   const queryClient = useQueryClient();
@@ -302,6 +302,42 @@ export function useCreateComment(projectId: number) {
   return {
     createComment: mutation.mutateAsync,
     isCreating: mutation.isPending,
+  };
+}
+
+export function useBenchmarks(projectId: number | null) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['benchmarks', projectId],
+    queryFn: async () => {
+      if (!projectId) return null;
+      return projectsApi.getBenchmarks(projectId);
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    benchmarks: data,
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+export function useDecisionMetrics(projectId: number | null) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['decisionMetrics', projectId],
+    queryFn: async () => {
+      if (!projectId) return null;
+      return projectsApi.getDecisionMetrics(projectId);
+    },
+    enabled: !!projectId,
+  });
+
+  return {
+    metrics: data,
+    isLoading,
+    error,
+    refetch,
   };
 }
 

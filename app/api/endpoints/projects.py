@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.deps import get_current_user, get_db
 from app.extraction.pipeline import process_document_async, process_insights_async
 from app.schemas import AskQuestionRequest, CommentCreate, ProjectCreate, ProjectUpdate
-from app.services import comment_service, project_service, rag_service
+from app.services import benchmark_service, comment_service, project_service, rag_service
 from app.services.s3_service import upload_file as s3_upload
 
 router = APIRouter()
@@ -545,6 +545,45 @@ async def get_comment_counts(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch comment counts: {str(e)}")
+
+
+# ── Benchmarking & Decision Metrics ────────────────────────────────────────
+
+
+@router.get("/projects/{project_id}/benchmarks")
+async def get_benchmarks(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """NCBI competitive benchmarking data for a project."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        result = await benchmark_service.get_competitive_benchmarks(db, project_id)
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch benchmarks: {str(e)}")
+
+
+@router.get("/projects/{project_id}/decision_metrics")
+async def get_decision_metrics(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Computed decision support metrics from project insights."""
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        result = await run_in_threadpool(benchmark_service.get_decision_metrics, db, project_id)
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch decision metrics: {str(e)}")
 
 
 # ── Stub / TODO endpoints ──────────────────────────────────────────────────

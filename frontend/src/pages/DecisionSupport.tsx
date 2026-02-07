@@ -11,8 +11,9 @@ import {
   CheckCircle,
   Info,
 } from "lucide-react";
-import { useProject } from "@/hooks/useProjects";
+import { useProject, useBenchmarks, useDecisionMetrics } from "@/hooks/useProjects";
 import { useState } from "react";
+import type { PubMedArticle, ClinicalTrialEntry } from "@/lib/api";
 
 // Mock data for the decision support dashboard
 const mockData = {
@@ -272,8 +273,11 @@ export default function DecisionSupport() {
   const numericProjectId = projectId ? parseInt(projectId, 10) : 0;
 
   const { project, isLoading } = useProject(numericProjectId);
+  const { benchmarks, isLoading: benchmarksLoading } = useBenchmarks(numericProjectId || null);
+  const { metrics, isLoading: metricsLoading } = useDecisionMetrics(numericProjectId || null);
 
   const [bayesianInputs, setBayesianInputs] = useState(mockData.bayesianInputs);
+  const [expandedAbstracts, setExpandedAbstracts] = useState<Set<string>>(new Set());
 
   const updateBayesianInput = (id: string, value: number) => {
     setBayesianInputs((prev) =>
@@ -428,6 +432,297 @@ export default function DecisionSupport() {
               </div>
             </div>
           </div>
+
+          {/* ── NCBI Literature Benchmarks ─────────────────────────── */}
+          <div className="bg-white rounded-xl border border-gray-200 p-5">
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 className="font-semibold text-gray-900">
+                  NCBI Literature Benchmarks
+                </h3>
+                <p className="text-sm text-gray-500">
+                  Related PubMed publications for competitive analysis
+                </p>
+              </div>
+              <button className="text-gray-400 hover:text-gray-600">
+                <Info className="w-4 h-4" />
+              </button>
+            </div>
+
+            {benchmarksLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+                <span className="ml-2 text-sm text-gray-500">
+                  Searching PubMed...
+                </span>
+              </div>
+            ) : !benchmarks ||
+              benchmarks.status === "no_molecule_data" ? (
+              <div className="text-center py-8 text-sm text-gray-400">
+                No molecule data available. Upload and tag documents to enable
+                competitive benchmarking.
+              </div>
+            ) : benchmarks.pubmed_articles.length === 0 ? (
+              <div className="text-center py-8 text-sm text-gray-400">
+                No related PubMed articles found.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-100">
+                      <th className="text-left py-2 pr-3 font-medium text-gray-500">
+                        Title
+                      </th>
+                      <th className="text-left py-2 pr-3 font-medium text-gray-500">
+                        Journal
+                      </th>
+                      <th className="text-left py-2 pr-3 font-medium text-gray-500">
+                        Year
+                      </th>
+                      <th className="text-left py-2 font-medium text-gray-500">
+                        Link
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {benchmarks.pubmed_articles.map(
+                      (article: PubMedArticle) => (
+                        <tr
+                          key={article.pmid}
+                          className="border-b border-gray-50"
+                        >
+                          <td className="py-2.5 pr-3">
+                            <button
+                              className="text-left text-gray-800 hover:text-blue-600 font-medium"
+                              onClick={() =>
+                                setExpandedAbstracts((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(article.pmid))
+                                    next.delete(article.pmid);
+                                  else next.add(article.pmid);
+                                  return next;
+                                })
+                              }
+                            >
+                              {article.title}
+                            </button>
+                            {expandedAbstracts.has(article.pmid) && (
+                              <p className="mt-2 text-xs text-gray-500 leading-relaxed">
+                                {article.abstract || "No abstract available."}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3 text-gray-600">
+                            {article.journal}
+                          </td>
+                          <td className="py-2.5 pr-3 text-gray-600">
+                            {article.year}
+                          </td>
+                          <td className="py-2.5">
+                            {article.doi ? (
+                              <a
+                                href={`https://doi.org/${article.doi}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-600 hover:underline"
+                              >
+                                DOI
+                              </a>
+                            ) : (
+                              <a
+                                href={`https://pubmed.ncbi.nlm.nih.gov/${article.pmid}/`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-600 hover:underline"
+                              >
+                                PubMed
+                              </a>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* ── Competitive Trial Landscape ─────────────────────────── */}
+          <div className="bg-white rounded-xl border border-gray-200 p-5">
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 className="font-semibold text-gray-900">
+                  Competitive Trial Landscape
+                </h3>
+                <p className="text-sm text-gray-500">
+                  Related studies from ClinicalTrials.gov
+                </p>
+              </div>
+              <button className="text-gray-400 hover:text-gray-600">
+                <Info className="w-4 h-4" />
+              </button>
+            </div>
+
+            {benchmarksLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+                <span className="ml-2 text-sm text-gray-500">
+                  Searching ClinicalTrials.gov...
+                </span>
+              </div>
+            ) : !benchmarks ||
+              benchmarks.status === "no_molecule_data" ? (
+              <div className="text-center py-8 text-sm text-gray-400">
+                No molecule data available. Upload and tag documents to enable
+                trial landscape analysis.
+              </div>
+            ) : benchmarks.clinical_trials.length === 0 ? (
+              <div className="text-center py-8 text-sm text-gray-400">
+                No related clinical trials found.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-100">
+                      <th className="text-left py-2 pr-3 font-medium text-gray-500">
+                        NCT ID
+                      </th>
+                      <th className="text-left py-2 pr-3 font-medium text-gray-500">
+                        Title
+                      </th>
+                      <th className="text-left py-2 pr-3 font-medium text-gray-500">
+                        Phase
+                      </th>
+                      <th className="text-left py-2 pr-3 font-medium text-gray-500">
+                        Status
+                      </th>
+                      <th className="text-left py-2 pr-3 font-medium text-gray-500">
+                        Enrollment
+                      </th>
+                      <th className="text-left py-2 font-medium text-gray-500">
+                        Sponsor
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {benchmarks.clinical_trials.map(
+                      (trial: ClinicalTrialEntry) => (
+                        <tr
+                          key={trial.nct_id}
+                          className="border-b border-gray-50"
+                        >
+                          <td className="py-2.5 pr-3">
+                            <a
+                              href={`https://clinicaltrials.gov/study/${trial.nct_id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-600 hover:underline font-medium"
+                            >
+                              {trial.nct_id}
+                            </a>
+                          </td>
+                          <td className="py-2.5 pr-3 text-gray-800 max-w-xs truncate">
+                            {trial.title}
+                          </td>
+                          <td className="py-2.5 pr-3 text-gray-600">
+                            {trial.phase}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                                trial.status === "RECRUITING"
+                                  ? "bg-green-100 text-green-700"
+                                  : trial.status === "COMPLETED"
+                                  ? "bg-blue-100 text-blue-700"
+                                  : trial.status === "ACTIVE_NOT_RECRUITING"
+                                  ? "bg-amber-100 text-amber-700"
+                                  : "bg-gray-100 text-gray-700"
+                              }`}
+                            >
+                              {trial.status.replace(/_/g, " ")}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 text-gray-600">
+                            {trial.enrollment ?? "—"}
+                          </td>
+                          <td className="py-2.5 text-gray-600 max-w-[150px] truncate">
+                            {trial.sponsor}
+                          </td>
+                        </tr>
+                      )
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* ── Data-Driven Metrics ─────────────────────────────────── */}
+          {metrics && metrics.status === "ready" && (
+            <div className="bg-white rounded-xl border border-gray-200 p-5">
+              <div className="flex items-start justify-between mb-6">
+                <div>
+                  <h3 className="font-semibold text-gray-900">
+                    Data-Driven Metrics
+                  </h3>
+                  <p className="text-sm text-gray-500">
+                    Computed from extracted project insights
+                  </p>
+                </div>
+                <button className="text-gray-400 hover:text-gray-600">
+                  <Info className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4 mb-6">
+                {metrics.risk_score !== null && (
+                  <div className="text-center p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-500">Risk Score</p>
+                    <p className="text-2xl font-bold text-gray-900 mt-1">
+                      {metrics.risk_score}
+                    </p>
+                  </div>
+                )}
+                {metrics.regulatory_readiness !== null && (
+                  <div className="text-center p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-500">
+                      Regulatory Readiness
+                    </p>
+                    <p className="text-2xl font-bold text-gray-900 mt-1">
+                      {metrics.regulatory_readiness}%
+                    </p>
+                  </div>
+                )}
+                {metrics.data_completeness !== null && (
+                  <div className="text-center p-3 bg-gray-50 rounded-lg">
+                    <p className="text-xs text-gray-500">Data Completeness</p>
+                    <p className="text-2xl font-bold text-gray-900 mt-1">
+                      {metrics.data_completeness}%
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {metrics.risk_by_area.length > 0 && (
+                <div className="space-y-5">
+                  <h4 className="text-sm font-medium text-gray-700">
+                    Risk by Area (from insights)
+                  </h4>
+                  {metrics.risk_by_area.map((item) => (
+                    <RiskProgressBar
+                      key={item.area}
+                      area={item.area}
+                      score={item.score}
+                      color=""
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </AppLayout>
