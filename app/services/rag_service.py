@@ -60,6 +60,31 @@ CHATBOT_SECTION_KEYWORDS = {
     "Commercial/Market": ["commercial", "market", "pricing", "reimbursement"],
 }
 
+CHATBOT_SECTION_CATEGORIES = {
+    "Program Overview & Corporate": ["strategic", "molecule"],
+    "Preclinical/Biology": ["molecule", "risk"],
+    "Nonclinical/Toxicology": ["risk"],
+    "CMC": ["manufacturing"],
+    "Clinical": ["clinical"],
+    "Regulatory": ["regulatory"],
+    "Intellectual Property": ["ip"],
+    "Legal / Corporate": ["strategic"],
+    "Manufacturing/CMO/Supply Chain": ["manufacturing"],
+    "Commercial/Market": ["commercial", "strategic", "benchmark"],
+}
+
+CHATBOT_ALL_CATEGORIES = [
+    "clinical",
+    "regulatory",
+    "manufacturing",
+    "ip",
+    "commercial",
+    "strategic",
+    "risk",
+    "molecule",
+    "benchmark",
+]
+
 
 # ---------------------------------------------------------------------------
 # Shared helper
@@ -253,6 +278,111 @@ def _filter_chunks_by_section(chunks: list[dict[str, Any]], section: str) -> lis
         if _matches_section(section, metadata.get("section_heading")):
             filtered.append(chunk)
     return filtered
+
+
+def _build_chat_queries(question: str, section: str) -> list[str]:
+    queries = []
+    normalized_question = question.strip()
+    normalized_section = section.strip()
+    if normalized_question:
+        queries.append(normalized_question)
+    if normalized_question and normalized_section:
+        queries.append(f"{normalized_section} {normalized_question}")
+
+    for keyword in CHATBOT_SECTION_KEYWORDS.get(section, []):
+        if normalized_question:
+            queries.append(f"{keyword} {normalized_question}")
+        else:
+            queries.append(keyword)
+
+    if "risk" in normalized_question.lower():
+        queries.append(f"{normalized_question} risk")
+        if normalized_section:
+            queries.append(f"{normalized_section} risk")
+
+    # Deduplicate while preserving order
+    seen = set()
+    deduped = []
+    for q in queries:
+        if q and q not in seen:
+            seen.add(q)
+            deduped.append(q)
+    return deduped
+
+
+def _get_chatbot_categories(section: str, question: str) -> list[str]:
+    if not section or section.lower() == "all sections":
+        categories = list(CHATBOT_ALL_CATEGORIES)
+    else:
+        categories = list(CHATBOT_SECTION_CATEGORIES.get(section, []))
+
+    lowered = question.lower()
+    if "risk" in lowered and "risk" not in categories:
+        categories.append("risk")
+    if ("manufactur" in lowered or "cmc" in lowered) and "manufacturing" not in categories:
+        categories.append("manufacturing")
+    if any(term in lowered for term in ["competitive", "competitor", "landscape"]):
+        if "benchmark" not in categories:
+            categories.append("benchmark")
+        if "commercial" not in categories:
+            categories.append("commercial")
+
+    return categories
+
+
+def _build_citations_from_insights(
+    insights: list[ProjectInsight], limit: int = 5
+) -> list[dict[str, Any]]:
+    citations = []
+    seen: set[tuple[str | None, int | None]] = set()
+
+    for ins in insights:
+        metadata = ins.extra_data or {}
+        source = metadata.get("source")
+        page_value = (
+            metadata.get("start_page")
+            if metadata.get("start_page") is not None
+            else metadata.get("page")
+        )
+        page = None
+        if page_value is not None:
+            try:
+                page = int(page_value)
+            except (TypeError, ValueError):
+                page = None
+
+        if source is None and page is None:
+            continue
+        key = (source, page)
+        if key in seen:
+            continue
+        seen.add(key)
+        citations.append({"source": source, "page": page})
+        if len(citations) >= limit:
+            break
+
+    return citations
+
+
+def _merge_citations(
+    primary: list[dict[str, Any]],
+    secondary: list[dict[str, Any]],
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    merged = []
+    seen: set[tuple[str | None, int | None]] = set()
+
+    for group in (primary, secondary):
+        for item in group:
+            key = (item.get("source"), item.get("page"))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+            if len(merged) >= limit:
+                return merged
+
+    return merged
 
 
 def _build_citations(chunks: list[dict[str, Any]], limit: int = 5) -> list[dict[str, Any]]:
@@ -790,9 +920,52 @@ def answer_question(
     vectorizer = get_vectorizer()
     chroma_client = get_chroma_client()
 
+    # Prefer pre-extracted ProjectInsight data (same as Asset Hub) for relevance
+    insight_context_lines: list[str] = []
+    insight_citations: list[dict[str, Any]] = []
+    if _get_project_insight_status(db, project_id) == "ready":
+        categories = _get_chatbot_categories(section, question)
+        if categories:
+            insights = (
+                db.query(ProjectInsight)
+                .filter(
+                    ProjectInsight.project_id == project_id,
+                    ProjectInsight.category.in_(categories),
+                )
+                .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
+                .all()
+            )
+            insights = _filter_stored_insights(insights)
+
+            tagged_filenames = _get_tagged_filenames(db, project_id)
+            if tagged_filenames:
+                filtered = []
+                for ins in insights:
+                    source = (ins.extra_data or {}).get("source")
+                    if source and source not in tagged_filenames:
+                        continue
+                    filtered.append(ins)
+                insights = filtered
+
+            for ins in insights[:20]:
+                metadata = ins.extra_data or {}
+                source = metadata.get("source")
+                page = metadata.get("start_page") or metadata.get("page")
+                source_bits = []
+                if source:
+                    source_bits.append(f"Source: {source}")
+                if page is not None:
+                    source_bits.append(f"Page: {page}")
+                suffix = f" ({', '.join(source_bits)})" if source_bits else ""
+                title = ins.title or f"{ins.category.title()} Insight"
+                insight_context_lines.append(f"[{ins.category}] {title}: {ins.content}{suffix}")
+
+            insight_citations = _build_citations_from_insights(insights)
+
+    queries = _build_chat_queries(question, section)
     raw_chunks = _search_chunks(
         project_id,
-        [question],
+        queries,
         chroma_client,
         vectorizer,
         n_results=20,
@@ -801,22 +974,26 @@ def answer_question(
     )
 
     section_chunks = _filter_chunks_by_section(raw_chunks, section)
-    if not section_chunks:
+    top_chunks = section_chunks[:15]
+    context = build_context_from_chunks(top_chunks)
+
+    if not insight_context_lines and not context:
         return (
             "I could not find sources for that section yet. Try another section or upload more documents.",
             [],
         )
 
-    top_chunks = section_chunks[:15]
-    context = build_context_from_chunks(top_chunks)
     llm = get_llm_client()
+    insight_context = "\n".join(insight_context_lines) if insight_context_lines else "None available."
+    excerpt_context = context if context else "None available."
 
     prompt = (
         "You are a pharma diligence analyst. Answer the user question using only the "
-        "document excerpts. If the answer is not present, say you could not find it in the "
-        "current section sources. Keep the answer concise and factual.\n\n"
+        "stored insights and document excerpts provided. If the answer is not present, say "
+        "you could not find it in the current section sources. Keep the answer concise and factual.\n\n"
         f"QUESTION: {question}\n\n"
-        f"DOCUMENT EXCERPTS:\n{context}\n"
+        f"STORED INSIGHTS:\n{insight_context}\n\n"
+        f"DOCUMENT EXCERPTS:\n{excerpt_context}\n"
     )
 
     answer = (llm.generate(prompt) or "").strip()
@@ -825,5 +1002,6 @@ def answer_question(
             "I could not find enough information in the selected section to answer that question."
         )
 
-    citations = _build_citations(top_chunks)
+    chunk_citations = _build_citations(top_chunks)
+    citations = _merge_citations(insight_citations, chunk_citations)
     return answer, citations
