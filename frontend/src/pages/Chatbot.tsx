@@ -235,7 +235,7 @@ export default function Chatbot() {
           </div>
 
           {/* Chat messages area */}
-          <div className="flex-1 overflow-y-auto rounded-xl border border-border/50 bg-background/30 backdrop-blur-sm p-6 space-y-6">
+          <div className="flex-1 overflow-y-auto rounded-xl bg-background/40 backdrop-blur-sm p-6 space-y-6 shadow-[0_20px_60px_rgba(15,23,42,0.08)]">
             {messages.map((message) => (
               <div
                 key={message.id}
@@ -264,11 +264,11 @@ export default function Chatbot() {
                     message.role === "user" ? "items-end" : "items-start"
                   }`}
                 >
-                  <div
+                    <div
                     className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                       message.role === "user"
-                        ? "bg-blue-50 border border-blue-100 text-foreground"
-                        : "bg-white/80 border border-border/50 text-foreground shadow-sm"
+                        ? "bg-blue-50 text-foreground shadow-[0_8px_22px_rgba(59,130,246,0.12)]"
+                        : "bg-white/85 text-foreground shadow-[0_10px_28px_rgba(15,23,42,0.10)]"
                     }`}
                   >
                     {message.content ? (
@@ -320,7 +320,7 @@ export default function Chatbot() {
                 <button
                   key={q}
                   onClick={() => handleSuggestionClick(q)}
-                  className="px-3 py-1.5 text-xs rounded-full border border-border/60 bg-background/60 text-muted-foreground hover:bg-primary/5 hover:border-primary/30 hover:text-primary transition-colors"
+                  className="px-3 py-1.5 text-xs rounded-full bg-background/70 text-muted-foreground shadow-[0_6px_16px_rgba(15,23,42,0.08)] hover:bg-primary/5 hover:text-primary transition-colors"
                 >
                   {q}
                 </button>
@@ -330,7 +330,7 @@ export default function Chatbot() {
 
           {/* Input area */}
           <div className="mt-3">
-            <div className="flex items-center gap-2 rounded-xl border border-border/60 bg-background/60 backdrop-blur-sm px-4 py-2">
+            <div className="flex items-center gap-2 rounded-xl bg-background/70 backdrop-blur-sm px-4 py-2 shadow-[0_12px_30px_rgba(15,23,42,0.10)]">
               <input
                 ref={inputRef}
                 type="text"
