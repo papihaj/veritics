@@ -21,6 +21,12 @@ export function ProjectSidebar() {
 
   const navItems: NavItem[] = [
     {
+      id: "documents",
+      label: "Document Overview",
+      icon: FolderOpen,
+      path: `/projects/${projectId}`,
+    },
+    {
       id: "molecule",
       label: "Molecule Overview",
       icon: Beaker,
@@ -47,10 +53,10 @@ export function ProjectSidebar() {
   ];
 
   return (
-    <div className="w-56 flex-shrink-0">
-      <div className="sticky top-24">
-        <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-4 px-3">
-          Navigation
+    <div className="w-40 flex-shrink-0">
+      <div className="sticky top-24 pl-0 -ml-10">
+        <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-4 px-0">
+          Explore
         </p>
         <nav className="space-y-1">
           {navItems.map((item) => {
@@ -64,14 +70,14 @@ export function ProjectSidebar() {
                 className={cn(
                   "w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all",
                   isActive
-                    ? "bg-amber-50 text-amber-700 border border-amber-200"
-                    : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                    ? "bg-purple-100 text-purple-700 border border-purple-200 shadow-[0_10px_24px_rgba(124,58,237,0.15)]"
+                    : "text-gray-600 hover:bg-purple-50/60 hover:text-purple-700"
                 )}
               >
                 <Icon
                   className={cn(
                     "w-5 h-5",
-                    isActive ? "text-amber-600" : "text-gray-400"
+                    isActive ? "text-purple-600" : "text-gray-400"
                   )}
                 />
                 {item.label}

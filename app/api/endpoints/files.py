@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.core.security import supabase
 from app.db.schema import Chunk
-from app.extraction.vectorizer import Vectorizer
+from app.extraction.vectorizer import get_vectorizer
 from app.models.chroma_client import ChromaClient
 from app.schemas import SearchRequest
 from app.services.s3_service import upload_file as s3_upload
@@ -48,7 +48,7 @@ async def list_files(user=Depends(get_current_user)):
 async def vector_search(request: SearchRequest, user=Depends(get_current_user)):
     """Semantic search across document chunks using vector similarity."""
     try:
-        vectorizer = Vectorizer()
+        vectorizer = get_vectorizer()
         chroma_client = ChromaClient()
 
         where_filter = {"chunk_type": request.chunk_type} if request.chunk_type else None

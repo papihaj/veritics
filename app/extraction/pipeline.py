@@ -20,7 +20,7 @@ from app.core.config import ALLOW_UNVERIFIED_COMPETITIVE_SOURCES, CREDIBLE_SOURC
 from app.db.schema import Chunk, Document, ProjectFile, ProjectInsight, SessionLocal
 from app.extraction.chunk.chunker import DocumentChunker
 from app.extraction.document_builder import DocumentBuilder
-from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
+from app.extraction.vectorizer import Vectorizer, get_vectorizer, prepare_chunk_for_embedding
 from app.intelligence.grounding import (
     build_chunk_lookup,
     filter_grounded_items,
@@ -136,9 +136,9 @@ class DocumentProcessor:
         self.converter = None  # Lazy load
 
     def _get_vectorizer(self) -> Vectorizer:
-        """Lazy load vectorizer."""
+        """Lazy load vectorizer using thread-safe singleton."""
         if self.vectorizer is None:
-            self.vectorizer = Vectorizer()
+            self.vectorizer = get_vectorizer()
         return self.vectorizer
 
     def _get_chroma_client(self) -> ChromaClient:
@@ -558,7 +558,7 @@ class DocumentProcessor:
         insights_count = dict.fromkeys(categories_to_extract, 0)
 
         def _run_category(category: str, config: dict[str, Any]) -> list[dict[str, Any]]:
-            vectorizer = Vectorizer()
+            vectorizer = get_vectorizer()
             chroma_client = ChromaClient()
             llm = get_llm_client()
 

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useProject, useProjects } from "@/hooks/useProjects";
 
 const navItems = [
   {
@@ -17,24 +18,22 @@ const navItems = [
     icon: Folder,
     path: "/projects",
   },
-  {
-    id: "files",
-    label: "My Files",
-    icon: Upload,
-    path: "/files",
-  },
 ];
 
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const projectIdMatch = location.pathname.match(/^\/projects\/(\d+)/);
+  const projectId = projectIdMatch ? parseInt(projectIdMatch[1], 10) : null;
+  const { project } = useProject(projectId);
+  const { projects } = useProjects();
 
   return (
     <aside
       className={cn(
         "fixed left-0 top-16 bottom-0 z-40 glass-sidebar transition-all duration-300 ease-out",
-        collapsed ? "w-20" : "w-72"
+        collapsed ? "w-16" : "w-56"
       )}
     >
       <div className="flex flex-col h-full py-8">
@@ -59,36 +58,58 @@ export function Sidebar() {
             const isActive = location.pathname === item.path;
             
             return (
-              <button
-                key={item.id}
-                onClick={() => navigate(item.path)}
-                className={cn(
-                  "w-full flex items-center gap-4 px-4 py-3.5 rounded-xl transition-all duration-200",
-                  "hover:bg-accent group",
-                  isActive 
-                    ? "bg-primary/10 text-primary" 
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <div className={cn(
-                  "glass-icon shrink-0 transition-all",
-                  isActive && "bg-primary/20 border-primary/30",
-                  !collapsed && "w-10 h-10"
-                )}>
-                  <Icon className={cn(
-                    "w-5 h-5",
-                    isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                  )} />
-                </div>
-                {!collapsed && (
-                  <span className={cn(
-                    "font-medium text-sm whitespace-nowrap",
-                    isActive && "text-primary"
+              <div key={item.id} className="space-y-2">
+                <button
+                  onClick={() => navigate(item.path)}
+                  className={cn(
+                    "w-full flex items-center gap-4 px-4 py-3.5 rounded-xl transition-all duration-200",
+                    "hover:bg-accent group",
+                    isActive 
+                      ? "bg-primary/10 text-primary" 
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <div className={cn(
+                    "glass-icon shrink-0 transition-all",
+                    isActive && "bg-primary/20 border-primary/30",
+                    !collapsed && "w-10 h-10"
                   )}>
-                    {item.label}
-                  </span>
+                    <Icon className={cn(
+                      "w-5 h-5",
+                      isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
+                    )} />
+                  </div>
+                  {!collapsed && (
+                    <span className={cn(
+                      "font-medium text-sm whitespace-nowrap",
+                      isActive && "text-primary"
+                    )}>
+                      {item.label}
+                    </span>
+                  )}
+                </button>
+
+                {item.id === "projects" && !collapsed && (
+                  <div className="space-y-1">
+                    {projects.map((proj) => {
+                      const isCurrent = location.pathname.startsWith(`/projects/${proj.id}`);
+                      return (
+                        <button
+                          key={proj.id}
+                          onClick={() => navigate(`/projects/${proj.id}`)}
+                          className={cn(
+                            "w-full flex items-center gap-2 pl-14 pr-3 py-2 rounded-lg text-sm transition-colors",
+                            "hover:bg-primary/5",
+                            isCurrent ? "bg-primary/10 text-primary" : "text-muted-foreground"
+                          )}
+                        >
+                          <span className="truncate">{proj.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
-              </button>
+              </div>
             );
           })}
         </nav>

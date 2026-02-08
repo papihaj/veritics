@@ -54,11 +54,11 @@ function MoleculeInfoSection({ projectId }: { projectId: number }) {
   const infoCards = [
     { label: "Drug Name", value: moleculeData.name, icon: Pill, color: "text-purple-500" },
     { label: "Target", value: moleculeData.target, icon: Target, color: "text-blue-500" },
-    { label: "Mechanism of Action", value: moleculeData.mechanism, icon: FlaskConical, color: "text-green-500" },
-    { label: "Indication", value: moleculeData.indication, icon: Stethoscope, color: "text-orange-500" },
     { label: "Phase", value: moleculeData.phase, icon: TrendingUp, color: "text-cyan-500" },
+    { label: "Indication", value: moleculeData.indication, icon: Stethoscope, color: "text-orange-500" },
     { label: "Drug Class", value: moleculeData.chemical_class, icon: Beaker, color: "text-pink-500" },
     { label: "Route of Administration", value: moleculeData.route_of_administration, icon: Pill, color: "text-indigo-500" },
+    { label: "Mechanism of Action", value: moleculeData.mechanism, icon: FlaskConical, color: "text-green-500" },
   ].filter(card => card.value);
 
   return (
@@ -68,10 +68,13 @@ function MoleculeInfoSection({ projectId }: { projectId: number }) {
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {infoCards.map((card, idx) => {
             const Icon = card.icon;
+            const isMechanism = card.label === "Mechanism of Action";
             return (
               <div
                 key={idx}
-                className="p-4 rounded-lg bg-secondary/30 border border-border/50"
+                className={`p-4 rounded-lg soft-card ${
+                  isMechanism ? "md:col-span-2 lg:col-span-3" : ""
+                }`}
               >
                 <div className="flex items-start gap-3">
                   <div className={`p-2 rounded-lg bg-secondary ${card.color}`}>
@@ -99,7 +102,7 @@ function MoleculeInfoSection({ projectId }: { projectId: number }) {
             {moleculeData.key_findings.map((finding, idx) => (
               <div
                 key={idx}
-                className="p-3 rounded-lg bg-green-500/5 border border-green-500/20 text-sm"
+                className="p-3 rounded-lg soft-card text-sm"
               >
                 {finding}
               </div>
@@ -116,7 +119,7 @@ function MoleculeInfoSection({ projectId }: { projectId: number }) {
             {moleculeData.chunks.map((chunk, idx) => (
               <div
                 key={idx}
-                className="p-3 rounded-lg bg-secondary/20 border border-border/30 text-sm"
+                className="p-3 rounded-lg soft-card text-sm"
               >
                 {chunk.section && (
                   <p className="text-xs font-medium text-muted-foreground mb-1">
@@ -485,7 +488,7 @@ export default function MoleculeOverview() {
 
           {/* Empty State */}
           {!hasAnyData ? (
-            <GlassCard className="animate-slide-up" hover={false}>
+            <GlassCard className="animate-slide-up soft-panel" hover={false}>
               <div className="flex flex-col items-center justify-center py-16 text-center">
                 <GlassIcon
                   icon={<Beaker className="w-8 h-8" />}
@@ -510,7 +513,7 @@ export default function MoleculeOverview() {
           ) : (
             <div className="space-y-8">
               {/* Molecule Information */}
-              <GlassCard>
+              <GlassCard className="soft-panel">
                 <div className="flex items-center gap-2 mb-6">
                   <Beaker className="w-5 h-5 text-purple-500" />
                   <h2 className="text-xl font-semibold">Molecule Information</h2>
@@ -519,7 +522,7 @@ export default function MoleculeOverview() {
               </GlassCard>
 
               {/* Key Findings Summary */}
-              <GlassCard>
+              <GlassCard className="soft-panel">
                 <div className="flex items-center gap-2 mb-6">
                   <CheckCircle className="w-5 h-5 text-emerald-500" />
                   <h2 className="text-xl font-semibold">Key Findings</h2>
@@ -532,7 +535,7 @@ export default function MoleculeOverview() {
 
               {/* Clinical & Strategic Grid */}
               <div className="grid gap-8 lg:grid-cols-2">
-                <GlassCard>
+                <GlassCard className="soft-panel">
                   <div className="flex items-center gap-2 mb-6">
                     <Stethoscope className="w-5 h-5 text-blue-500" />
                     <h2 className="text-xl font-semibold">Clinical Highlights</h2>
@@ -543,7 +546,7 @@ export default function MoleculeOverview() {
                   <ClinicalHighlightsSection projectId={numericProjectId} />
                 </GlassCard>
 
-                <GlassCard>
+                <GlassCard className="soft-panel">
                   <div className="flex items-center gap-2 mb-6">
                     <Lightbulb className="w-5 h-5 text-amber-500" />
                     <h2 className="text-xl font-semibold">Strategic Highlights</h2>
@@ -556,7 +559,7 @@ export default function MoleculeOverview() {
               </div>
 
               {/* Risks Section */}
-              <GlassCard>
+              <GlassCard className="soft-panel">
                 <div className="flex items-center gap-2 mb-6">
                   <AlertTriangle className="w-5 h-5 text-red-500" />
                   <h2 className="text-xl font-semibold">Risk Analysis</h2>
