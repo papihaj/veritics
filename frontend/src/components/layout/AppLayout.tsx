@@ -21,7 +21,7 @@ export function AppLayout({ children, projectName, showSidebar = true }: AppLayo
       {showSidebar && <Sidebar />}
       <main 
         className={`pt-16 min-h-screen transition-all duration-300 ${
-          showSidebar ? "pl-72" : ""
+          showSidebar ? "pl-56" : ""
         }`}
       >
         <div className="p-8 md:p-12 lg:p-16 xl:p-20">

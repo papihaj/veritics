@@ -65,7 +65,7 @@ export function TopBar({ projectName, onProjectsClick }: TopBarProps) {
             <input
               type="text"
               placeholder="Search documents, insights..."
-              className="w-full h-10 pl-11 pr-4 rounded-xl bg-secondary/50 border border-border/50 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:bg-background transition-all"
+              className="w-full h-10 pl-11 pr-4 rounded-xl bg-white/80 text-sm placeholder:text-muted-foreground shadow-[0_10px_30px_rgba(15,23,42,0.12)] focus:outline-none focus:ring-2 focus:ring-primary/40 focus:bg-white transition-all"
             />
             <kbd className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-muted-foreground bg-background px-2 py-0.5 rounded border">
               ⌘K

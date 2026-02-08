@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { TopBar } from "@/components/layout/TopBar";
+import { AppLayout } from "@/components/layout/AppLayout";
+import { ProjectSidebar } from "@/components/layout/ProjectSidebar";
 import { GlassCard } from "@/components/ui/GlassCard";
 import {
   ArrowLeft,
@@ -528,136 +529,120 @@ export default function ProjectDetail() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-vignette flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
-      </div>
+      <AppLayout projectName="Loading...">
+        <div className="flex items-center justify-center py-16">
+          <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+        </div>
+      </AppLayout>
     );
   }
 
   if (!project) {
     return (
-      <div className="min-h-screen bg-vignette">
-        <TopBar onProjectsClick={() => navigate("/projects")} />
-        <main className="pt-24 px-8 md:px-16 lg:px-24 xl:px-32 pb-20">
-          <div className="text-center py-16">
-            <h2 className="text-xl font-semibold mb-2">Project not found</h2>
-            <Button onClick={() => navigate("/projects")} variant="outline">
-              Back to Projects
-            </Button>
-          </div>
-        </main>
-      </div>
+      <AppLayout projectName="Not Found">
+        <div className="text-center py-16">
+          <h2 className="text-xl font-semibold mb-2">Project not found</h2>
+          <Button onClick={() => navigate("/projects")} variant="outline">
+            Back to Projects
+          </Button>
+        </div>
+      </AppLayout>
     );
   }
 
   return (
-    <div className="min-h-screen bg-vignette">
-      <TopBar onProjectsClick={() => navigate("/projects")} />
+    <AppLayout projectName={project.name}>
+      <div className="flex gap-8">
+        <ProjectSidebar />
 
-      <main className="pt-24 px-8 md:px-16 lg:px-24 xl:px-32 pb-20">
-        {/* Header */}
-        <div className="max-w-5xl mb-12 animate-slide-up">
-          <Button
-            variant="ghost"
-            className="mb-4 -ml-2"
-            onClick={() => navigate("/projects")}
-          >
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            Back to Projects
-          </Button>
-          <div className="flex items-start justify-between">
-            <div>
-              <h1 className="text-hero mb-2">{project.name}</h1>
-              {project.description && (
-                <p className="text-body-large text-muted-foreground max-w-2xl">
-                  {project.description}
-                </p>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                className="gap-2"
-                onClick={() => navigate(`/projects/${numericProjectId}/molecule`)}
-              >
-                <Beaker className="w-4 h-4" />
-                Molecule Overview
-              </Button>
-              <Button
-                variant="outline"
-                className="gap-2"
-                onClick={() => navigate(`/projects/${numericProjectId}/assets`)}
-              >
-                <FolderOpen className="w-4 h-4" />
-                Asset Hub
-              </Button>
+        <div className="flex-1 max-w-6xl">
+          {/* Header */}
+          <div className="mb-12 animate-slide-up">
+            <Button
+              variant="ghost"
+              className="mb-4 -ml-2"
+              onClick={() => navigate("/projects")}
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back to Projects
+            </Button>
+            <div className="flex items-start justify-between">
+              <div>
+                <h1 className="text-hero mb-2">{project.name}</h1>
+                {project.description && (
+                  <p className="text-body-large text-muted-foreground max-w-2xl">
+                    {project.description}
+                  </p>
+                )}
+              </div>
+              <div />
             </div>
           </div>
-        </div>
 
-        <div className="grid gap-8 lg:grid-cols-2 max-w-6xl">
-          {/* Files Section */}
-          <GlassCard>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-semibold">Documents</h2>
-              <div>
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  onChange={handleFileSelect}
-                  accept=".pdf,.doc,.docx,.txt"
-                  multiple
-                  className="hidden"
+          <div className="flex flex-col gap-8">
+            {/* Files Section */}
+            <GlassCard className="soft-panel">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-xl font-semibold">Documents</h2>
+                <div>
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleFileSelect}
+                    accept=".pdf,.doc,.docx,.txt"
+                    multiple
+                    className="hidden"
+                  />
+                  <Button
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isUploading}
+                    className="gap-2"
+                  >
+                    {isUploading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Uploading...
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4" />
+                        Upload
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              {project.files.length === 0 ? (
+                <div className="text-center py-12 text-muted-foreground">
+                  <FileText className="w-12 h-12 mx-auto mb-3 opacity-30" />
+                  <p>No documents uploaded yet.</p>
+                  <p className="text-sm">Upload PDFs or documents to analyze.</p>
+                </div>
+              ) : (
+                <DocumentsTable
+                  files={project.files}
+                  projectId={numericProjectId}
+                  onDelete={handleDelete}
+                  isDeleting={isDeleting}
+                  onRefresh={refetch}
                 />
-                <Button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isUploading}
-                  className="gap-2"
-                >
-                  {isUploading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Uploading...
-                    </>
-                  ) : (
-                    <>
-                      <Upload className="w-4 h-4" />
-                      Upload
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
+              )}
+            </GlassCard>
 
-            {project.files.length === 0 ? (
-              <div className="text-center py-12 text-muted-foreground">
-                <FileText className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                <p>No documents uploaded yet.</p>
-                <p className="text-sm">Upload PDFs or documents to analyze.</p>
+            {/* Key Findings Section */}
+            <GlassCard className="soft-panel">
+              <div className="flex items-center gap-2 mb-6">
+                <Lightbulb className="w-5 h-5 text-primary" />
+                <h2 className="text-xl font-semibold">Key Findings</h2>
               </div>
-            ) : (
-              <DocumentsTable
-                files={project.files}
-                projectId={numericProjectId}
-                onDelete={handleDelete}
-                isDeleting={isDeleting}
-                onRefresh={refetch}
-              />
-            )}
-          </GlassCard>
-
-          {/* Key Findings Section */}
-          <GlassCard>
-            <div className="flex items-center gap-2 mb-6">
-              <Lightbulb className="w-5 h-5 text-primary" />
-              <h2 className="text-xl font-semibold">Key Findings</h2>
-            </div>
-            <KeyFindingsSection projectId={numericProjectId} />
-          </GlassCard>
+              <KeyFindingsSection projectId={numericProjectId} />
+            </GlassCard>
+          </div>
         </div>
-      </main>
+      </div>
 
       <ProcessingToast files={project.files} />
-    </div>
+    </AppLayout>
   );
 }
