@@ -35,6 +35,14 @@ def migrate():
         print("Adding 'categories' column to project_files table...")
         cursor.execute("ALTER TABLE project_files ADD COLUMN categories JSON")
 
+    # === Documents table migrations ===
+    cursor.execute("PRAGMA table_info(documents)")
+    doc_columns = {row[1] for row in cursor.fetchall()}
+
+    if "document_date" not in doc_columns:
+        print("Adding 'document_date' column to documents table...")
+        cursor.execute("ALTER TABLE documents ADD COLUMN document_date DATETIME")
+
     # === Chunks table migrations ===
     cursor.execute("PRAGMA table_info(chunks)")
     chunks_columns = {row[1] for row in cursor.fetchall()}
