@@ -5,6 +5,7 @@ Orchestrates: S3 download -> Docling parsing -> Chunking -> Vectorization -> Sto
 
 import logging
 import os
+import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -24,6 +25,7 @@ from app.extraction.vectorizer import Vectorizer, get_vectorizer, prepare_chunk_
 from app.intelligence.grounding import (
     build_chunk_lookup,
     filter_grounded_items,
+    normalize_text,
 )
 from app.intelligence.llm_client import (
     CLINICAL_EXTRACTION_PROMPT,
@@ -681,6 +683,45 @@ class DocumentProcessor:
                 strict_quote_matching=False,
             )
 
+            chunk_lookup = build_chunk_lookup(top_chunks)
+
+            def _resolve_item_chunks_and_page(item: dict[str, Any]) -> tuple[list[str], int | None]:
+                source_chunk_ids = item.get("source_chunk_ids") or []
+                if isinstance(source_chunk_ids, str):
+                    source_chunk_ids = [source_chunk_ids]
+
+                valid_chunk_ids = [cid for cid in source_chunk_ids if cid in chunk_lookup]
+
+                if not valid_chunk_ids:
+                    quotes = item.get("evidence_quotes") or []
+                    if isinstance(quotes, str):
+                        quotes = [quotes]
+                    normalized_quotes = [normalize_text(q) for q in quotes if q]
+                    if normalized_quotes:
+                        for cid, chunk in chunk_lookup.items():
+                            chunk_text = normalize_text(chunk.get("content", ""))
+                            if not chunk_text:
+                                continue
+                            if any(q in chunk_text for q in normalized_quotes):
+                                valid_chunk_ids = [cid]
+                                break
+
+                if not valid_chunk_ids:
+                    valid_chunk_ids = [c["id"] for c in top_chunks if c.get("id")][:1]
+
+                page = None
+                for cid in valid_chunk_ids:
+                    page_value = chunk_lookup.get(cid, {}).get("start_page")
+                    if page_value is not None:
+                        try:
+                            page = int(page_value)
+                        except (TypeError, ValueError):
+                            page = None
+                        if page and page > 0:
+                            break
+
+                return valid_chunk_ids, page
+
             insights: list[dict[str, Any]] = []
             for item in items[:10]:
                 content = item.get("content", item.get("description", ""))
@@ -688,6 +729,7 @@ class DocumentProcessor:
                     continue
 
                 title = item.get("title", item.get("category", f"{category.title()} Finding"))
+                resolved_chunk_ids, resolved_page = _resolve_item_chunks_and_page(item)
 
                 insights.append(
                     {
@@ -698,6 +740,7 @@ class DocumentProcessor:
                         "importance": item.get("importance", item.get("severity", "medium")).lower(),
                         "extra_data": {
                             "source": source_filename,
+                            "page": resolved_page,
                             "trial_phase": item.get("trial_phase"),
                             "endpoint": item.get("endpoint_type"),
                             "result": item.get("result"),
@@ -709,7 +752,7 @@ class DocumentProcessor:
                             "regulatory_implication": item.get("regulatory_implication"),
                             "tags": item.get("tags", []),
                             "evidence_quotes": item.get("evidence_quotes", []),
-                            "source_chunk_ids": item.get("source_chunk_ids", []),
+                            "source_chunk_ids": resolved_chunk_ids,
                         },
                     }
                 )
@@ -968,6 +1011,7 @@ class DocumentProcessor:
             for c in chunks:
                 summary_data = summaries.get(c.id)
                 metadata = c.chunk_metadata or {}
+                section_heading = metadata.get("section_heading", "Key Finding")
 
                 # Use summary if available, otherwise clean and truncate raw content
                 if summary_data:
@@ -980,17 +1024,34 @@ class DocumentProcessor:
                         continue
                     importance = "medium"
 
+                # Strip the [Section Heading] prefix the chunker prepends
+                content = re.sub(r"^\[.*?\]\s*", "", content).strip()
+
+                # Skip findings that are just the section heading with no substance
+                if not content or len(content) < 30:
+                    continue
+                content_lower = content.lower().strip().rstrip(".")
+                heading_lower = section_heading.lower().strip().rstrip(".")
+                if content_lower == heading_lower:
+                    continue
+                # Also skip if content is just a minor rewording of the heading
+                # (e.g. heading words make up most of the content)
+                heading_words = set(heading_lower.split())
+                content_words = set(content_lower.split())
+                if len(content_words) <= 8 and heading_words and content_words.issubset(heading_words | {"and", "the", "of", "for", "in", "a", "an", "is", "are", "with"}):
+                    continue
+
                 insight = ProjectInsight(
                     project_id=project_id,
                     category="key_finding",
                     insight_type="finding",
-                    title=metadata.get("section_heading", "Key Finding"),
+                    title=section_heading,
                     content=content,
                     importance=importance,
                     extra_data={
                         "source": source_filename,
                         "page": metadata.get("start_page"),
-                        "section_heading": metadata.get("section_heading"),
+                        "section_heading": section_heading,
                         "chunk_id": c.id,
                         "chunk_type": c.chunk_type,
                         "source_excerpt": c.content[:300],

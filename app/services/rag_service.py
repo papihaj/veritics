@@ -3,7 +3,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.db.schema import ProjectFile, ProjectInsight
+from app.db.schema import Chunk, ProjectFile, ProjectInsight
 from app.extraction.vectorizer import get_vectorizer
 from app.intelligence.llm_client import build_context_from_chunks, get_llm_client
 from app.intelligence.reranker import get_reranker
@@ -13,25 +13,29 @@ from app.models.chroma_client import get_chroma_client
 # Static metadata used by get_asset_sections
 # ---------------------------------------------------------------------------
 ASSET_CATEGORY_INFO = {
-    "clinical": {
-        "name": "Clinical",
-        "description": "Clinical trial data, efficacy results, safety profiles, and patient outcomes",
+    "manufacturing": {
+        "name": "Manufacturing & CMC",
+        "description": "Chemistry, manufacturing, controls, formulation, and production details",
     },
     "regulatory": {
         "name": "Regulatory",
         "description": "FDA/EMA submissions, approval status, regulatory pathways, and designations",
     },
-    "manufacturing": {
-        "name": "Manufacturing & CMC",
-        "description": "Chemistry, manufacturing, controls, formulation, and production details",
+    "clinical": {
+        "name": "Clinical",
+        "description": "Clinical trial data, efficacy results, safety profiles, and patient outcomes",
+    },
+    "commercial": {
+        "name": "Commercial",
+        "description": "Market analysis, competitive landscape, pricing, and commercialization",
     },
     "ip": {
         "name": "Intellectual Property",
         "description": "Patent landscape, exclusivity periods, and IP strategy",
     },
-    "commercial": {
-        "name": "Commercial",
-        "description": "Market analysis, competitive landscape, pricing, and commercialization",
+    "competitive": {
+        "name": "Competitive Analysis",
+        "description": "Competitive landscape from NCBI PubMed and ClinicalTrials.gov benchmarks",
     },
     "strategic": {
         "name": "Strategic",
@@ -41,11 +45,121 @@ ASSET_CATEGORY_INFO = {
         "name": "Risk Analysis",
         "description": "Identified risks, concerns, and mitigation strategies",
     },
-    "competitive": {
-        "name": "Competitive Analysis",
-        "description": "Competitive landscape from NCBI PubMed and ClinicalTrials.gov benchmarks",
-    },
 }
+
+
+def _normalize_page(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        page = int(value)
+    except (TypeError, ValueError):
+        return None
+    return page if page > 0 else None
+
+
+def _resolve_page_from_chunks(db: Session, chunk_ids: list[str]) -> int | None:
+    if not chunk_ids:
+        return None
+    numeric_ids: list[int] = []
+    string_ids: list[str] = []
+    for cid in chunk_ids:
+        if cid is None:
+            continue
+        if isinstance(cid, int):
+            numeric_ids.append(cid)
+            continue
+        cid_str = str(cid)
+        if cid_str.isdigit():
+            numeric_ids.append(int(cid_str))
+        else:
+            string_ids.append(cid_str)
+
+    query = db.query(Chunk)
+    if numeric_ids:
+        query = query.filter(Chunk.id.in_(numeric_ids))
+    elif string_ids:
+        query = query.filter(Chunk.chroma_id.in_(string_ids))
+    else:
+        return None
+
+    chunk = query.order_by(Chunk.chunk_index.asc()).first()
+    if not chunk or not chunk.chunk_metadata:
+        return None
+    return _normalize_page(chunk.chunk_metadata.get("start_page") or chunk.chunk_metadata.get("page"))
+
+
+def _resolve_page_by_content(
+    db: Session, project_id: int, source: str | None, content: str | None
+) -> int | None:
+    if not source or not content:
+        return None
+
+    normalized_content = re.sub(r"\s+", " ", content.lower()).strip()
+    if not normalized_content:
+        return None
+
+    # Pull candidate chunks for this source (limit for safety)
+    candidates = (
+        db.query(Chunk)
+        .filter(
+            Chunk.project_id == project_id,
+            Chunk.chunk_metadata.isnot(None),
+        )
+        .limit(500)
+        .all()
+    )
+
+    best_score = 0
+    best_page = None
+
+    # Precompute key tokens from insight content
+    tokens = [t for t in re.findall(r"[a-z0-9]{5,}", normalized_content) if t]
+    token_set = list(dict.fromkeys(tokens))[:20]
+
+    for chunk in candidates:
+        meta = chunk.chunk_metadata or {}
+        if (meta.get("source") or "") != source:
+            continue
+
+        chunk_text = re.sub(r"\s+", " ", (chunk.content or "").lower()).strip()
+        if not chunk_text:
+            continue
+
+        # Direct substring match is strongest
+        if normalized_content[:120] and normalized_content[:120] in chunk_text:
+            page = _normalize_page(meta.get("start_page") or meta.get("page"))
+            if page:
+                return page
+
+        # Otherwise, score by token overlap
+        score = sum(1 for t in token_set if t in chunk_text)
+        if score > best_score:
+            best_score = score
+            best_page = _normalize_page(meta.get("start_page") or meta.get("page"))
+
+    return best_page
+
+
+def _resolve_insight_page(db: Session, insight: ProjectInsight) -> int | None:
+    extra = insight.extra_data or {}
+    page = _normalize_page(extra.get("start_page")) or _normalize_page(extra.get("page"))
+    if page:
+        return page
+    chunk_ids = extra.get("source_chunk_ids") or []
+    if isinstance(chunk_ids, str):
+        chunk_ids = [chunk_ids]
+    if chunk_ids:
+        return _resolve_page_from_chunks(db, [cid for cid in chunk_ids if cid])
+    single_chunk_id = extra.get("chunk_id")
+    if single_chunk_id:
+        return _resolve_page_from_chunks(db, [single_chunk_id])
+    return _resolve_page_by_content(
+        db,
+        insight.project_id,
+        extra.get("source"),
+        insight.content,
+    )
 
 CHATBOT_SECTION_KEYWORDS = {
     "Program Overview & Corporate": ["program overview", "corporate", "company overview"],
@@ -331,7 +445,7 @@ def _get_chatbot_categories(section: str, question: str) -> list[str]:
 
 
 def _build_citations_from_insights(
-    insights: list[ProjectInsight], limit: int = 5
+    db: Session, insights: list[ProjectInsight], limit: int = 5
 ) -> list[dict[str, Any]]:
     citations = []
     seen: set[tuple[str | None, int | None]] = set()
@@ -339,17 +453,7 @@ def _build_citations_from_insights(
     for ins in insights:
         metadata = ins.extra_data or {}
         source = metadata.get("source")
-        page_value = (
-            metadata.get("start_page")
-            if metadata.get("start_page") is not None
-            else metadata.get("page")
-        )
-        page = None
-        if page_value is not None:
-            try:
-                page = int(page_value)
-            except (TypeError, ValueError):
-                page = None
+        page = _resolve_insight_page(db, ins)
 
         if source is None and page is None:
             continue
@@ -392,7 +496,11 @@ def _build_citations(chunks: list[dict[str, Any]], limit: int = 5) -> list[dict[
     for chunk in chunks:
         metadata = chunk.get("metadata") or {}
         source = metadata.get("source")
-        page_value = metadata.get("start_page")
+        page_value = (
+            metadata.get("start_page")
+            if metadata.get("start_page") is not None
+            else metadata.get("page")
+        )
         page = None
         if page_value is not None:
             try:
@@ -452,27 +560,43 @@ def get_key_findings(db: Session, project_id: int) -> tuple[list[dict[str, Any]]
         if cat_key not in tagged_categories:
             continue
 
-        insight = (
+        insights = (
             db.query(ProjectInsight)
             .filter(
                 ProjectInsight.project_id == project_id,
                 ProjectInsight.category == cat_key,
             )
             .order_by(ProjectInsight.importance.desc(), ProjectInsight.created_at.desc())
-            .first()
+            .limit(5)
+            .all()
         )
-        if not insight or not insight.content:
+        # Pick the first insight whose content is substantive (not just a heading)
+        chosen = None
+        for ins in insights:
+            if not ins.content:
+                continue
+            source = (ins.extra_data or {}).get("source")
+            if source and source not in tagged_filenames:
+                continue
+            # Skip if content is basically just the title/heading
+            content_clean = ins.content.strip().rstrip(".").lower()
+            title_clean = (ins.title or "").strip().rstrip(".").lower()
+            if title_clean and content_clean == title_clean:
+                continue
+            if len(content_clean) < 30:
+                continue
+            chosen = ins
+            break
+        if not chosen:
             continue
-        source = (insight.extra_data or {}).get("source")
-        if source and source not in tagged_filenames:
-            continue
+        source = (chosen.extra_data or {}).get("source")
         covered_sections.add(cat_key)
         results.append({
-            "id": insight.id,
-            "content": insight.content,
+            "id": chosen.id,
+            "content": chosen.content,
             "section_heading": cat_label,
             "chunk_type": "text",
-            "page": (insight.extra_data or {}).get("start_page"),
+            "page": _resolve_insight_page(db, chosen),
             "source": source,
             "source_excerpt": "",
             "category": cat_key,
@@ -503,12 +627,19 @@ def get_key_findings(db: Session, project_id: int) -> tuple[list[dict[str, Any]]
                 source = (kf.extra_data or {}).get("source")
                 if source and source not in tagged_filenames:
                     continue
+                # Skip if content is basically just the title/heading
+                content_clean = kf.content.strip().rstrip(".").lower()
+                title_clean = (kf.title or "").strip().rstrip(".").lower()
+                if title_clean and content_clean == title_clean:
+                    continue
+                if len(content_clean) < 30:
+                    continue
                 results.append({
                     "id": kf.id,
                     "content": kf.content,
                     "section_heading": cat_label,
                     "chunk_type": "text",
-                    "page": (kf.extra_data or {}).get("page"),
+                    "page": _resolve_insight_page(db, kf),
                     "source": source,
                     "source_excerpt": "",
                     "category": cat_key,
@@ -696,6 +827,7 @@ def get_clinical_highlights(
                     "patient_population": (ins.extra_data or {}).get("patient_population"),
                     "regulatory_implication": (ins.extra_data or {}).get("regulatory_implication"),
                     "source": (ins.extra_data or {}).get("source"),
+                    "page": _resolve_insight_page(db, ins),
                     "evidence_quotes": (ins.extra_data or {}).get("evidence_quotes", []),
                     "source_chunk_ids": (ins.extra_data or {}).get("source_chunk_ids", []),
                 }
@@ -749,6 +881,7 @@ def get_strategic_highlights(
                     "actionable_insight": (ins.extra_data or {}).get("actionable_insight"),
                     "regulatory_implication": (ins.extra_data or {}).get("regulatory_implication"),
                     "source": source,
+                    "page": _resolve_insight_page(db, ins),
                     "evidence_quotes": (ins.extra_data or {}).get("evidence_quotes", []),
                     "source_chunk_ids": (ins.extra_data or {}).get("source_chunk_ids", []),
                 })
@@ -813,7 +946,7 @@ def get_asset_sections(
                 "title": ins.title or f"{cat.title()} Finding",
                 "content": ins.content,
                 "source": metadata.get("source"),
-                "page": metadata.get("start_page"),
+                "page": _resolve_insight_page(db, ins),
                 "importance": ins.importance or "medium",
                 "regulatory_implication": metadata.get("regulatory_implication"),
                 "tags": metadata.get("tags", []),
@@ -846,7 +979,11 @@ def get_asset_sections(
                     "title": kf.title or "Key Finding",
                     "content": kf.content,
                     "source": source,
-                    "page": (kf.extra_data or {}).get("page"),
+                    "page": (
+                        (kf.extra_data or {}).get("start_page")
+                        if (kf.extra_data or {}).get("start_page") is not None
+                        else (kf.extra_data or {}).get("page")
+                    ),
                     "importance": kf.importance or "medium",
                     "tags": [],
                 })
@@ -960,7 +1097,7 @@ def answer_question(
                 title = ins.title or f"{ins.category.title()} Insight"
                 insight_context_lines.append(f"[{ins.category}] {title}: {ins.content}{suffix}")
 
-            insight_citations = _build_citations_from_insights(insights)
+            insight_citations = _build_citations_from_insights(db, insights)
 
     queries = _build_chat_queries(question, section)
     raw_chunks = _search_chunks(

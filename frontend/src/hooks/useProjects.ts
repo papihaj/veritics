@@ -40,6 +40,9 @@ export function useProjects() {
 }
 
 export function useProject(projectId: number | null) {
+  const queryClient = useQueryClient();
+  const prevProcessingRef = React.useRef(false);
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['project', projectId],
     queryFn: async () => {
@@ -48,7 +51,35 @@ export function useProject(projectId: number | null) {
       return response.project;
     },
     enabled: !!projectId,
+    refetchInterval: (query) => {
+      const project = query.state.data;
+      if (!project) return false;
+      const hasInflight = project.files?.some(
+        (f: { status: string }) => f.status === 'pending' || f.status === 'processing'
+      );
+      return hasInflight ? 3000 : false;
+    },
   });
+
+  // When all files finish processing, invalidate related queries
+  const hasInflight = data?.files?.some(
+    (f: { status: string }) => f.status === 'pending' || f.status === 'processing'
+  ) ?? false;
+
+  React.useEffect(() => {
+    if (prevProcessingRef.current && !hasInflight && projectId) {
+      queryClient.invalidateQueries({ queryKey: ['keyFindings', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['assets', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['moleculeData', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['clinicalHighlights', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['strategicHighlights', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['risks', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['decisionMetrics', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['decisionSupport', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['benchmarks', projectId] });
+    }
+    prevProcessingRef.current = hasInflight;
+  }, [hasInflight, projectId, queryClient]);
 
   return {
     project: data,

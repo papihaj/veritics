@@ -477,6 +477,12 @@ IMPORTANT RULES:
 - If the raw content is unintelligible, just document boilerplate, or trivially granular (e.g., "Lysate sensitivity is within the specified limit"), set confidence to "low"
 - Mark "[not finalized]" placeholders and section cross-references as confidence "low"
 - Each summary should be a complete, useful insight that a pharma executive could act on — not a lab test result or a section header
+- REJECT obvious or matter-of-fact statements that any reader would already assume. Examples of what to mark as "low" confidence:
+  * Generic facility descriptions (e.g., "The manufacturing site is equipped with state-of-the-art facilities, including clean rooms")
+  * Compliance boilerplate (e.g., "The site is subject to regular inspections by regulatory agencies to ensure compliance with GMP")
+  * Isolated trivial facts with no strategic implication (e.g., "The warehouse is 15 square meters", "The batch size is 500 kg")
+  * Descriptions of standard processes that are expected for any pharma company (e.g., "Quality control testing is performed on each batch")
+- A good key finding should be SURPRISING, SPECIFIC, and DECISION-RELEVANT — something that could change an investment thesis, flag a risk, or highlight a competitive advantage. Ask: "Would a diligence analyst highlight this in a board memo?" If not, mark it "low"
 
 Return ONLY the JSON object, no other text."""
 

@@ -436,6 +436,57 @@ async def get_source_url_by_filename(
         raise HTTPException(status_code=500, detail=f"Failed to generate signed URL: {str(e)}")
 
 
+@router.get("/projects/{project_id}/source-file")
+async def stream_source_file_by_filename(
+    project_id: int,
+    filename: str,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Stream a source file by filename through the API (avoids client-side CORS)."""
+    from app.db.schema import ProjectFile
+    from app.services.s3_service import get_object_stream
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.project_id == project_id,
+                ProjectFile.filename == filename,
+            )
+            .first()
+        )
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        body, content_type, content_length = get_object_stream(project_file.s3_key)
+
+        def iter_file():
+            for chunk in body.iter_chunks(chunk_size=1024 * 1024):
+                if chunk:
+                    yield chunk
+
+        headers = {
+            "Content-Disposition": f'inline; filename="{project_file.filename}"',
+        }
+        if content_length is not None:
+            headers["Content-Length"] = str(content_length)
+
+        return StreamingResponse(
+            iter_file(),
+            media_type=content_type or "application/octet-stream",
+            headers=headers,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to stream file: {str(e)}")
+
+
 # ── Project analysis endpoints ─────────────────────────────────────────────
 
 

@@ -1,6 +1,6 @@
 // API client for communicating with the FastAPI backend
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 // Token management
 const TOKEN_KEY = 'auth_token';
@@ -311,6 +311,7 @@ export interface ClinicalHighlight {
   patient_population?: string;
   regulatory_implication?: string;
   source?: string;
+  page?: number;
 }
 
 export interface StrategicHighlight {
@@ -321,6 +322,7 @@ export interface StrategicHighlight {
   actionable_insight?: string;
   regulatory_implication?: string;
   source?: string;
+  page?: number;
 }
 
 export interface Risk {

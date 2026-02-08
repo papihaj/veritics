@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProjectSidebar } from "@/components/layout/ProjectSidebar";
@@ -66,6 +67,8 @@ function InlineTagSelector({
   isUpdating: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const addTag = (tag: DocumentCategory) => {
     if (!currentTags.includes(tag)) {
@@ -78,6 +81,14 @@ function InlineTagSelector({
     onUpdate(currentTags.filter(t => t !== tag));
   };
 
+  const handleOpen = () => {
+    if (buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      setDropdownPos({ top: rect.bottom + 4, left: rect.left });
+    }
+    setIsOpen(!isOpen);
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {currentTags.map((tag) => (
@@ -86,7 +97,8 @@ function InlineTagSelector({
 
       <div className="relative inline-block">
         <button
-          onClick={() => setIsOpen(!isOpen)}
+          ref={buttonRef}
+          onClick={handleOpen}
           disabled={isUpdating}
           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
         >
@@ -100,10 +112,13 @@ function InlineTagSelector({
           )}
         </button>
 
-        {isOpen && (
+        {isOpen && createPortal(
           <>
-            <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
-            <div className="absolute left-0 top-full mt-1 z-50 bg-white rounded-lg shadow-lg border border-gray-200 py-1 min-w-[140px]">
+            <div className="fixed inset-0 z-[9998]" onClick={() => setIsOpen(false)} />
+            <div
+              className="fixed z-[9999] bg-white rounded-lg shadow-lg border border-gray-200 py-1 min-w-[140px]"
+              style={{ top: dropdownPos.top, left: dropdownPos.left }}
+            >
               {ALL_CATEGORIES.filter(cat => !currentTags.includes(cat)).map((cat) => {
                 const colors = TAG_COLORS[cat];
                 return (
@@ -121,7 +136,8 @@ function InlineTagSelector({
                 <p className="px-3 py-2 text-xs text-gray-400">All tags added</p>
               )}
             </div>
-          </>
+          </>,
+          document.body
         )}
       </div>
     </div>

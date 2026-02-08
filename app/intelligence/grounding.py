@@ -13,7 +13,7 @@ def normalize_text(text: str) -> str:
 
 
 def build_chunk_lookup(chunks: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Build a lookup of chunk_id -> {content, source}."""
+    """Build a lookup of chunk_id -> {content, source, start_page}."""
     lookup: dict[str, dict[str, Any]] = {}
     for chunk in chunks:
         chunk_id = chunk.get("id")
@@ -23,6 +23,7 @@ def build_chunk_lookup(chunks: list[dict[str, Any]]) -> dict[str, dict[str, Any]
         lookup[chunk_id] = {
             "content": chunk.get("content", ""),
             "source": (metadata.get("source") or ""),
+            "start_page": metadata.get("start_page") or metadata.get("page"),
         }
     return lookup
 
