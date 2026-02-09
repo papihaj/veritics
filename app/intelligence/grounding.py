@@ -13,7 +13,7 @@ def normalize_text(text: str) -> str:
 
 
 def build_chunk_lookup(chunks: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Build a lookup of chunk_id -> {content, source}."""
+    """Build a lookup of chunk_id -> {content, source, start_page}."""
     lookup: dict[str, dict[str, Any]] = {}
     for chunk in chunks:
         chunk_id = chunk.get("id")
@@ -23,14 +23,25 @@ def build_chunk_lookup(chunks: list[dict[str, Any]]) -> dict[str, dict[str, Any]
         lookup[chunk_id] = {
             "content": chunk.get("content", ""),
             "source": (metadata.get("source") or ""),
+            "start_page": metadata.get("start_page") or metadata.get("page"),
         }
     return lookup
 
 
 def evidence_quotes_supported(
-    evidence_quotes: Iterable[str], chunk_contents: Iterable[str]
+    evidence_quotes: Iterable[str],
+    chunk_contents: Iterable[str],
+    require_all: bool = False,
+    min_ratio: float = 0.5,
 ) -> bool:
-    """Return True if all evidence quotes appear in the provided chunk contents."""
+    """Return True if enough evidence quotes appear in the provided chunk contents.
+
+    Args:
+        evidence_quotes: Quotes extracted by the LLM.
+        chunk_contents: Source chunk texts to verify against.
+        require_all: If True, ALL quotes must match (legacy strict mode).
+        min_ratio: Fraction of quotes that must match (default 50%).
+    """
     quotes = [q for q in (evidence_quotes or []) if q and q.strip()]
     if not quotes:
         return False
@@ -39,14 +50,18 @@ def evidence_quotes_supported(
     if not normalized_contents:
         return False
 
+    matched = 0
     for quote in quotes:
         normalized_quote = normalize_text(quote)
         if not normalized_quote:
-            return False
-        if not any(normalized_quote in content for content in normalized_contents):
-            return False
+            continue
+        if any(normalized_quote in content for content in normalized_contents):
+            matched += 1
 
-    return True
+    if require_all:
+        return matched == len(quotes)
+
+    return matched >= max(1, int(len(quotes) * min_ratio))
 
 
 def sources_are_credible(
@@ -112,30 +127,32 @@ def filter_grounded_items(
         if isinstance(evidence_quotes, str):
             evidence_quotes = [evidence_quotes]
 
-        # Validate chunk IDs
-        has_valid_chunk_ids = source_chunk_ids and all(
-            cid in chunk_ids_set for cid in source_chunk_ids
-        )
+        # Validate chunk IDs — require at least one valid ID (not all)
+        valid_ids = [cid for cid in source_chunk_ids if cid in chunk_ids_set]
+        has_valid_chunk_ids = len(valid_ids) > 0
+
         if not has_valid_chunk_ids:
             if strict_quote_matching:
                 continue
             # Non-strict: keep items that have content even with bad/missing chunk IDs
             if not item.get("content"):
                 continue
-            # Skip chunk-based validation below since IDs are invalid
             grounded_items.append(item)
             continue
 
         chunk_contents = [
-            chunk_lookup[cid]["content"] for cid in source_chunk_ids if cid in chunk_lookup
+            chunk_lookup[cid]["content"] for cid in valid_ids
         ]
 
-        # Check evidence quotes (skip if non-strict and quotes fail)
-        if strict_quote_matching and not evidence_quotes_supported(evidence_quotes, chunk_contents):
-            continue
+        # Check evidence quotes: require majority match, not all
+        if strict_quote_matching and evidence_quotes:
+            if not evidence_quotes_supported(
+                evidence_quotes, chunk_contents, require_all=False, min_ratio=0.5
+            ):
+                continue
 
         if require_credible_sources and not sources_are_credible(
-            source_chunk_ids,
+            valid_ids,
             chunk_lookup,
             credible_sources,
             allow_unverified=allow_unverified_sources,

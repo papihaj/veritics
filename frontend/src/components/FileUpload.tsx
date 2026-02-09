@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, forwardRef, useImperativeHandle } from 'react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -8,16 +8,29 @@ import { cn } from '@/lib/utils';
 
 interface FileUploadProps {
   onUploadComplete?: () => void;
+  onUploadStart?: (file: File) => void;
+  onUploadFinish?: () => void;
+  onUploadCancel?: () => void;
+  onUploadError?: () => void;
   className?: string;
 }
 
-export function FileUpload({ onUploadComplete, className }: FileUploadProps) {
+export interface FileUploadHandle {
+  cancelUpload: () => void;
+}
+
+export const FileUpload = forwardRef<FileUploadHandle, FileUploadProps>(function FileUpload(
+  { onUploadComplete, onUploadStart, onUploadFinish, onUploadCancel, onUploadError, className },
+  ref
+) {
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const progressIntervalRef = useRef<number | null>(null);
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -51,17 +64,31 @@ export function FileUpload({ onUploadComplete, className }: FileUploadProps) {
     setSuccess(null);
     setIsUploading(true);
     setUploadProgress(0);
+    onUploadStart?.(file);
+
+    if (uploadAbortRef.current) {
+      uploadAbortRef.current.abort();
+    }
+    const abortController = new AbortController();
+    uploadAbortRef.current = abortController;
 
     // Simulate progress (since we don't have real progress tracking)
-    const progressInterval = setInterval(() => {
+    const progressInterval = window.setInterval(() => {
       setUploadProgress((prev) => Math.min(prev + 10, 90));
     }, 200);
+    progressIntervalRef.current = progressInterval;
 
     try {
-      const result = await filesApi.upload(file);
+      const result = await filesApi.upload(file, { signal: abortController.signal });
+      if (uploadAbortRef.current !== abortController) {
+        return;
+      }
       clearInterval(progressInterval);
+      progressIntervalRef.current = null;
       setUploadProgress(100);
+      uploadAbortRef.current = null;
       setSuccess(`Successfully uploaded: ${result.filename}`);
+      onUploadFinish?.();
 
       // Reset after a delay
       setTimeout(() => {
@@ -72,7 +99,18 @@ export function FileUpload({ onUploadComplete, className }: FileUploadProps) {
       }, 2000);
     } catch (err) {
       clearInterval(progressInterval);
-      setError(err instanceof Error ? err.message : 'Upload failed');
+      progressIntervalRef.current = null;
+      if (uploadAbortRef.current !== abortController) {
+        return;
+      }
+      uploadAbortRef.current = null;
+      if (err instanceof Error && err.name === 'AbortError') {
+        setError('Upload canceled');
+        onUploadCancel?.();
+      } else {
+        setError(err instanceof Error ? err.message : 'Upload failed');
+        onUploadError?.();
+      }
       setIsUploading(false);
       setUploadProgress(0);
     }
@@ -82,6 +120,27 @@ export function FileUpload({ onUploadComplete, className }: FileUploadProps) {
       fileInputRef.current.value = '';
     }
   };
+
+  const cancelUpload = () => {
+    if (!isUploading) return;
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    if (progressIntervalRef.current !== null) {
+      clearInterval(progressIntervalRef.current);
+      progressIntervalRef.current = null;
+    }
+    setIsUploading(false);
+    setUploadProgress(0);
+    setSuccess(null);
+    onUploadCancel?.();
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  useImperativeHandle(ref, () => ({
+    cancelUpload,
+  }));
 
   return (
     <div className={cn("space-y-4", className)}>
@@ -130,9 +189,21 @@ export function FileUpload({ onUploadComplete, className }: FileUploadProps) {
 
       {isUploading && (
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <File className="w-4 h-4 text-muted-foreground" />
-            <span className="text-sm">Uploading...</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <File className="w-4 h-4 text-muted-foreground" />
+              <span className="text-sm">Uploading...</span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-auto p-0 hover:bg-transparent text-destructive"
+              onClick={cancelUpload}
+            >
+              <X className="h-4 w-4" />
+              <span className="sr-only">Cancel upload</span>
+            </Button>
           </div>
           <Progress value={uploadProgress} className="h-2" />
         </div>
@@ -163,4 +234,4 @@ export function FileUpload({ onUploadComplete, className }: FileUploadProps) {
       )}
     </div>
   );
-}
+});

@@ -33,12 +33,13 @@ import {
 import { CommentPanel } from "@/components/CommentPanel";
 import { useState } from "react";
 import {
+  API_BASE_URL,
   AssetSection,
   ClinicalHighlight,
   StrategicHighlight,
   Risk,
   KeyFinding,
-  projectsApi,
+  getToken,
 } from "@/lib/api";
 import { PDFViewer } from "@/components/PDFViewer";
 
@@ -81,6 +82,13 @@ interface CategoryData {
   keyParameters: KeyParameter[];
   keyFindings: KeyFindingItem[];
 }
+
+const normalizePage = (value?: number | string | null) => {
+  if (value === null || value === undefined) return undefined;
+  const parsed = typeof value === "number" ? value : parseInt(String(value), 10);
+  if (!Number.isFinite(parsed)) return undefined;
+  return parsed > 0 ? parsed : 1;
+};
 
 const categoryConfig: Record<
   string,
@@ -346,12 +354,19 @@ function CategorySection({
                         <td className="py-3 px-4">
                           {param.sourceReference ? (
                             <button
-                              onClick={() => onSourceClick?.(param.sourceReference!, param.page)}
+                              onClick={() =>
+                                onSourceClick?.(
+                                  param.sourceReference!,
+                                  normalizePage(param.page)
+                                )
+                              }
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-full transition-colors cursor-pointer"
                             >
                               <FileText className="w-3 h-3" />
                               <span className="truncate max-w-[120px]">{param.sourceReference}</span>
-                              {param.page && <span className="text-blue-500">p.{param.page}</span>}
+                              {normalizePage(param.page) && (
+                                <span className="text-blue-500">p.{normalizePage(param.page)}</span>
+                              )}
                             </button>
                           ) : (
                             <span className="text-sm text-gray-400">—</span>
@@ -444,6 +459,7 @@ function transformClinicalHighlights(highlights: ClinicalHighlight[]): {
         parameter: h.title || "Primary Endpoint",
         value: h.result || h.endpoint || h.content.substring(0, 100),
         sourceReference: h.source,
+        page: h.page,
       });
     }
 
@@ -453,6 +469,7 @@ function transformClinicalHighlights(highlights: ClinicalHighlight[]): {
         parameter: "Patient Population",
         value: h.patient_population,
         sourceReference: h.source,
+        page: h.page,
       });
     }
 
@@ -462,6 +479,7 @@ function transformClinicalHighlights(highlights: ClinicalHighlight[]): {
         parameter: "Statistical Significance",
         value: h.statistical_significance,
         sourceReference: h.source,
+        page: h.page,
       });
     }
 
@@ -494,6 +512,7 @@ function transformStrategicHighlights(highlights: StrategicHighlight[]): {
         parameter: h.category || "Strategic Insight",
         value: h.actionable_insight,
         sourceReference: h.source,
+        page: h.page,
       });
     }
 
@@ -539,23 +558,23 @@ function transformAssetItems(items: AssetSection["items"]): {
   const keyFindings: KeyFindingItem[] = [];
 
   items.forEach((item) => {
+    const content = item.content ?? "";
+    const title = item.title ?? "Untitled";
     if (item.importance === "high") {
       keyFindings.push({
         id: `asset-finding-${item.id}`,
-        text: item.title || item.content,
+        text: item.title || item.content || "Untitled finding",
         type: "warning",
         regulatoryImplication: item.regulatory_implication || undefined,
       });
     } else {
       keyParameters.push({
         id: `asset-param-${item.id}`,
-        parameter: item.title,
+        parameter: title,
         value:
-          item.content.substring(0, 150) +
-          (item.content.length > 150 ? "..." : ""),
-        sourceReference: item.source
-          ? `${item.source}${item.page ? `, p.${item.page}` : ""}`
-          : undefined,
+          content.substring(0, 150) + (content.length > 150 ? "..." : ""),
+        sourceReference: item.source || undefined,
+        page: item.page,
         regulatoryImplication: item.regulatory_implication || undefined,
       });
     }
@@ -621,11 +640,11 @@ function buildCategoryData(
 
   // Show ALL categories, but only populate data for tagged ones
   const categoriesToShow = [
-    "Clinical",
-    "Regulatory",
     "Manufacturing (CMC)",
-    "Intellectual Property",
+    "Regulatory",
+    "Clinical",
     "Commercial",
+    "Intellectual Property",
     "Competitive Analysis",
   ];
 
@@ -778,12 +797,14 @@ export default function AssetHub() {
 
   // Track which sections are expanded (first one expanded by default)
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
-    new Set(["Clinical"])
+    new Set(["Manufacturing (CMC)"])
   );
 
   // PDF Viewer state
   const [pdfViewerOpen, setPdfViewerOpen] = useState(false);
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfUrl, setPdfUrl] = useState<
+    string | { url: string; httpHeaders?: Record<string, string> } | null
+  >(null);
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfTitle, setPdfTitle] = useState("");
   const [pdfLoading, setPdfLoading] = useState(false);
@@ -794,11 +815,17 @@ export default function AssetHub() {
 
     setPdfLoading(true);
     setPdfTitle(source);
-    setPdfPage(page || 1);
+    setPdfPage(normalizePage(page) || 1);
 
     try {
-      const result = await projectsApi.getSourceUrl(numericProjectId, source);
-      setPdfUrl(result.url);
+      const token = getToken();
+      const url = `${API_BASE_URL}/projects/${numericProjectId}/source-file?filename=${encodeURIComponent(
+        source
+      )}`;
+      setPdfUrl({
+        url,
+        httpHeaders: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
       setPdfViewerOpen(true);
     } catch (error) {
       console.error("Failed to get source URL:", error);

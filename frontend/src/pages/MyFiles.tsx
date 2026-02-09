@@ -1,8 +1,12 @@
+import { useRef, useState } from "react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { FileUpload } from "@/components/FileUpload";
+import { FileUpload, FileUploadHandle } from "@/components/FileUpload";
 import { useFiles } from "@/hooks/useFiles";
-import { Loader2, FileText, File, Folder } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { filesApi } from "@/lib/api";
+import { Loader2, File, Folder, Trash2 } from "lucide-react";
 
 // Get file icon based on extension
 const getFileIcon = (filename: string) => {
@@ -26,6 +30,28 @@ const getFileIcon = (filename: string) => {
 
 export default function MyFiles() {
   const { files, isLoading, invalidateFiles } = useFiles();
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
+  const fileUploadRef = useRef<FileUploadHandle | null>(null);
+
+  const handleDelete = async (s3Key: string) => {
+    setDeleteError(null);
+    setDeletingKey(s3Key);
+    try {
+      await filesApi.delete(s3Key);
+      invalidateFiles();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Failed to delete file");
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
+  const handleDeleteUploading = () => {
+    fileUploadRef.current?.cancelUpload();
+    setUploadingFileName(null);
+  };
 
   return (
     <AppLayout>
@@ -41,7 +67,16 @@ export default function MyFiles() {
         {/* Upload Section */}
         <GlassCard className="animate-slide-up" style={{ animationDelay: '100ms' }}>
           <h2 className="text-lg font-semibold mb-4">Upload Documents</h2>
-          <FileUpload onUploadComplete={invalidateFiles} />
+          <FileUpload
+            ref={fileUploadRef}
+            onUploadStart={(file) => setUploadingFileName(file.name)}
+            onUploadFinish={() => {
+              setUploadingFileName(null);
+              invalidateFiles();
+            }}
+            onUploadCancel={() => setUploadingFileName(null)}
+            onUploadError={() => setUploadingFileName(null)}
+          />
         </GlassCard>
 
         {/* Files List */}
@@ -52,6 +87,12 @@ export default function MyFiles() {
               {files.length} {files.length === 1 ? 'file' : 'files'}
             </span>
           </div>
+
+          {deleteError && (
+            <Alert variant="destructive" className="mb-4">
+              <AlertDescription>{deleteError}</AlertDescription>
+            </Alert>
+          )}
 
           {isLoading ? (
             <div className="flex items-center justify-center py-12">
@@ -71,8 +112,32 @@ export default function MyFiles() {
               <div className="flex items-center gap-4 px-4 py-3 bg-muted/20 border-b border-border/50 text-sm font-medium text-muted-foreground">
                 <div className="flex-1">Name</div>
                 <div className="w-32 text-right">Location</div>
+                <div className="w-12 text-right">Delete</div>
               </div>
               {/* File Rows */}
+              {uploadingFileName && (
+                <div className="flex items-center gap-4 px-4 py-3 bg-muted/10 border-b border-border/30">
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    {getFileIcon(uploadingFileName)}
+                    <span className="font-medium truncate">{uploadingFileName}</span>
+                  </div>
+                  <div className="w-32 text-right text-sm text-muted-foreground truncate">
+                    Uploading...
+                  </div>
+                  <div className="w-12 text-right">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-auto p-1 text-destructive hover:bg-destructive/10"
+                      onClick={handleDeleteUploading}
+                      aria-label={`Cancel upload for ${uploadingFileName}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </Button>
+                  </div>
+                </div>
+              )}
               {files.map((file, i) => (
                 <div
                   key={file.s3_key}
@@ -86,6 +151,23 @@ export default function MyFiles() {
                   </div>
                   <div className="w-32 text-right text-sm text-muted-foreground truncate">
                     Cloud Storage
+                  </div>
+                  <div className="w-12 text-right">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-auto p-1 text-destructive hover:bg-destructive/10"
+                      onClick={() => handleDelete(file.s3_key)}
+                      disabled={deletingKey === file.s3_key}
+                      aria-label={`Delete ${file.filename}`}
+                    >
+                      {deletingKey === file.s3_key ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
+                    </Button>
                   </div>
                 </div>
               ))}

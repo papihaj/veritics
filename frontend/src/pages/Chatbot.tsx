@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProjectSidebar } from "@/components/layout/ProjectSidebar";
 import { Button } from "@/components/ui/button";
+import { PDFViewer, SourceReference } from "@/components/PDFViewer";
 import {
   Select,
   SelectContent,
@@ -11,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useProject } from "@/hooks/useProjects";
-import { projectsApi, ChatCitation } from "@/lib/api";
+import { API_BASE_URL, ChatCitation, getToken, projectsApi } from "@/lib/api";
 import { Loader2, Send, Sparkles, User, AlertCircle } from "lucide-react";
 
 const ALL_SECTIONS_LABEL = "All Sections";
@@ -62,6 +63,20 @@ export default function Chatbot() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [pdfViewerOpen, setPdfViewerOpen] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState<
+    string | { url: string; httpHeaders?: Record<string, string> } | null
+  >(null);
+  const [pdfPage, setPdfPage] = useState(1);
+  const [pdfTitle, setPdfTitle] = useState("");
+  const [pdfLoading, setPdfLoading] = useState(false);
+
+  const normalizePage = (value?: number | string | null) => {
+    if (value === null || value === undefined) return undefined;
+    const parsed = typeof value === "number" ? value : parseInt(String(value), 10);
+    if (!Number.isFinite(parsed)) return undefined;
+    return parsed > 0 ? parsed : 1;
+  };
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -80,7 +95,7 @@ export default function Chatbot() {
         {
           id: createMessageId(),
           role: "assistant",
-          content: `Hello! I'm your Diligence Copilot assistant. I can help you analyze documents, extract key data points, identify risks, and provide decision support for your pharma M&A due diligence. What would you like to know about ${project.name}?`,
+          content: `Hello! I'm your Veritics assistant. I can help you analyze documents, extract key data points, identify risks, and provide decision support for your pharma M&A due diligence. What would you like to know about ${project.name}?`,
           timestamp: new Date(),
         },
       ]);
@@ -199,6 +214,31 @@ export default function Chatbot() {
     sendQuestion(q);
   };
 
+  const handleSourceClick = async (source: string, page?: number | null) => {
+    if (!numericProjectId || !source) return;
+
+    setPdfLoading(true);
+    setPdfTitle(source);
+    setPdfPage(normalizePage(page) || 1);
+
+    try {
+      const token = getToken();
+      const url = `${API_BASE_URL}/projects/${numericProjectId}/source-file?filename=${encodeURIComponent(
+        source
+      )}`;
+      setPdfUrl({
+        url,
+        httpHeaders: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      setPdfViewerOpen(true);
+    } catch (error) {
+      console.error("Failed to get source URL:", error);
+      alert(`Could not load PDF: ${source}`);
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-vignette flex items-center justify-center">
@@ -209,6 +249,25 @@ export default function Chatbot() {
 
   return (
     <AppLayout projectName={project?.name}>
+      <PDFViewer
+        isOpen={pdfViewerOpen}
+        onClose={() => {
+          setPdfViewerOpen(false);
+          setPdfUrl(null);
+        }}
+        pdfUrl={pdfUrl}
+        initialPage={pdfPage}
+        title={pdfTitle}
+      />
+
+      {pdfLoading && (
+        <div className="fixed inset-0 bg-black/20 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-4 flex items-center gap-3 shadow-lg">
+            <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+            <span>Loading document...</span>
+          </div>
+        </div>
+      )}
       <div className="flex gap-10">
         <ProjectSidebar />
         <div className="flex-1 flex flex-col h-[calc(100vh-120px)]">
@@ -216,7 +275,7 @@ export default function Chatbot() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <p className="text-xs uppercase tracking-widest text-muted-foreground">
-                Diligence Copilot
+                Veritics
               </p>
               <h1 className="text-2xl font-semibold">Ask Anything</h1>
             </div>
@@ -284,10 +343,23 @@ export default function Chatbot() {
                       <div className="mt-3 pt-3 border-t border-border/30 text-xs text-muted-foreground space-y-1">
                         <p className="font-medium uppercase tracking-wide">Sources</p>
                         {message.citations.map((citation, idx) => (
-                          <p key={`${message.id}-cite-${idx}`}>
-                            {citation.source || "Unknown source"}
-                            {citation.page ? ` - Page ${citation.page}` : ""}
-                          </p>
+                          <div key={`${message.id}-cite-${idx}`} className="flex items-center gap-2">
+                            {(() => {
+                              const pageNumber = normalizePage(citation.page);
+                              return citation.source ? (
+                                <SourceReference
+                                  source={citation.source}
+                                  page={pageNumber}
+                                  projectId={numericProjectId}
+                                  onClick={() =>
+                                    handleSourceClick(citation.source!, pageNumber)
+                                  }
+                                />
+                              ) : (
+                                <span>Unknown source</span>
+                              );
+                            })()}
+                          </div>
                         ))}
                       </div>
                     ) : null}
@@ -356,7 +428,7 @@ export default function Chatbot() {
             </div>
             <p className="text-[11px] text-muted-foreground/50 mt-2 flex items-center gap-1.5">
               <AlertCircle className="w-3 h-3" />
-              AI-generated responses should be verified. Copilot analyzes uploaded documents and may not have access to all information.
+              AI-generated responses should be verified. Veritics analyzes uploaded documents and may not have access to all information.
             </p>
           </div>
         </div>

@@ -1,3 +1,5 @@
+from typing import Any
+
 import boto3
 
 from app.core.config import AWS_ACCESS_KEY_ID, AWS_BUCKET_NAME, AWS_REGION, AWS_SECRET_ACCESS_KEY
@@ -37,3 +39,17 @@ def generate_signed_url(s3_key: str, expiration: int = 3600) -> str:
         ExpiresIn=expiration,
     )
     return url
+
+
+def get_object_stream(s3_key: str) -> tuple[Any, str | None, int | None]:
+    """
+    Stream an object from S3.
+
+    Returns:
+        (body_stream, content_type, content_length)
+    """
+    response = _s3_client.get_object(Bucket=AWS_BUCKET_NAME, Key=s3_key)
+    body = response["Body"]
+    content_type = response.get("ContentType")
+    content_length = response.get("ContentLength")
+    return body, content_type, content_length

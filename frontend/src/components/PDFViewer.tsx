@@ -14,10 +14,17 @@ import "react-pdf/dist/Page/TextLayer.css";
 // Set up the worker for pdf.js
 pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
+type PdfFileSource =
+  | string
+  | {
+      url: string;
+      httpHeaders?: Record<string, string>;
+    };
+
 interface PDFViewerProps {
   isOpen: boolean;
   onClose: () => void;
-  pdfUrl: string | null;
+  pdfUrl: PdfFileSource | null;
   initialPage?: number;
   title?: string;
   highlightText?: string;
@@ -32,16 +39,21 @@ export function PDFViewer({
   highlightText,
 }: PDFViewerProps) {
   const [numPages, setNumPages] = useState<number>(0);
-  const [pageNumber, setPageNumber] = useState<number>(initialPage);
+  const normalizePage = (value: number) => {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return 1;
+    return parsed > 0 ? parsed : 1;
+  };
+  const [pageNumber, setPageNumber] = useState<number>(normalizePage(initialPage));
   const [scale, setScale] = useState<number>(1.0);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isOpen && initialPage) {
-      setPageNumber(initialPage);
-    }
-  }, [isOpen, initialPage]);
+    setPageNumber(normalizePage(initialPage));
+    setLoading(true);
+    setError(null);
+  }, [initialPage, pdfUrl]);
 
   function onDocumentLoadSuccess({ numPages }: { numPages: number }) {
     setNumPages(numPages);

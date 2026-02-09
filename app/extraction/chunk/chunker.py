@@ -248,12 +248,14 @@ class DocumentChunker:
             all_chunks.extend(section_chunks)
             section_counter += 1
 
-        # Process tables as separate chunks (skip metadata/reviewer tables)
+        # Process tables as separate chunks (skip metadata/reviewer/TOC tables)
         table_counter = 0
         _table_skip_keywords = [
             "discipline", "reviewer", "division/office", "regulatory business",
             "supervisor", "team leader",
         ]
+        import re
+        _toc_pattern = re.compile(r"\.{4,}\s*\d+")  # "Executive Summary..............4"
         for table_id, table_data in tables_dict.items():
             table_content = self._format_table(table_data)
             token_count = self.count_tokens(table_content)
@@ -261,6 +263,11 @@ class DocumentChunker:
             # Skip tables that are just reviewer/signature metadata
             lower_content = table_content.lower()
             if any(kw in lower_content for kw in _table_skip_keywords):
+                continue
+
+            # Skip tables that are tables of contents (dotted leaders + page numbers)
+            toc_matches = len(_toc_pattern.findall(table_content))
+            if toc_matches >= 2:
                 continue
 
             table_chunk = Chunk(

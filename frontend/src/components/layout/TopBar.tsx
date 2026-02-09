@@ -36,9 +36,9 @@ export function TopBar({ projectName, onProjectsClick }: TopBarProps) {
         <div className="flex items-center gap-6">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center">
-              <span className="text-primary-foreground font-semibold text-lg">D</span>
+              <span className="text-primary-foreground font-semibold text-lg">V</span>
             </div>
-            <span className="text-xl font-semibold tracking-tight">Diligence Copilot</span>
+            <span className="text-xl font-semibold tracking-tight">Veritics</span>
           </div>
           
           <nav className="hidden md:flex items-center gap-1">

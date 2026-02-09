@@ -1,7 +1,7 @@
 import json
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -434,6 +434,53 @@ async def get_source_url_by_filename(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to generate signed URL: {str(e)}")
+
+
+@router.get("/projects/{project_id}/source-file")
+async def stream_source_file_by_filename(
+    project_id: int,
+    filename: str,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Stream a source file by filename through the API (avoids client-side CORS)."""
+    from app.db.schema import ProjectFile
+    from app.services.s3_service import get_object_stream
+
+    try:
+        if not project_service.verify_project_ownership(db, project_id, user.id):
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        project_file = (
+            db.query(ProjectFile)
+            .filter(
+                ProjectFile.project_id == project_id,
+                ProjectFile.filename == filename,
+            )
+            .first()
+        )
+
+        if not project_file:
+            raise HTTPException(status_code=404, detail="File not found")
+
+        body, _content_type, _content_length = get_object_stream(project_file.s3_key)
+
+        # pdf.js needs the full file (random access), not a stream.
+        # Read into memory so the response has Content-Length and works with pdf.js.
+        file_bytes = body.read()
+
+        return Response(
+            content=file_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{project_file.filename}"',
+                "Content-Length": str(len(file_bytes)),
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to stream file: {str(e)}")
 
 
 # ── Project analysis endpoints ─────────────────────────────────────────────
