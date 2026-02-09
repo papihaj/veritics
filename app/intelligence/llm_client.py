@@ -42,6 +42,7 @@ class OllamaClient(BaseLLMClient):
             "model": self.model,
             "prompt": prompt,
             "stream": False,
+            "options": {"temperature": 0.1},
         }
 
         if system_prompt:
@@ -68,6 +69,7 @@ class OllamaClient(BaseLLMClient):
             "prompt": json_prompt,
             "stream": False,
             "format": "json",  # Ollama's JSON mode
+            "options": {"temperature": 0.1},
         }
 
         if system_prompt:
@@ -174,14 +176,17 @@ Please extract and provide the following information in JSON format:
     "phase": "Clinical development phase if mentioned (Phase 1, 2, 3, etc.)",
     "chemical_class": "Drug class or chemical type",
     "route_of_administration": "How the drug is administered",
-    "key_findings": ["List of important findings about the molecule - each as a complete, readable sentence"]
+    "key_findings": ["List of important findings about the molecule - each as a complete, readable sentence"],
+    "source_chunk_ids": ["IDs of the excerpt chunks used, from the [Chunk ID: X] headers above"],
+    "evidence_quotes": ["1-3 short verbatim quotes from the excerpts that directly support the fields above"]
 }}
 
 IMPORTANT INSTRUCTIONS:
 - Transform raw table data into readable text. Do NOT copy table formatting like "| column | value |"
 - If data shows "[not finalized]" or placeholder text, omit that field or describe what IS known
 - Write clear descriptions that explain complex concepts simply
-- Only include fields where information is clearly stated in the documents. Use null for missing information."""
+- Only include fields where information is clearly stated in the documents. Use null for missing information.
+- Use ONLY the provided document excerpts. Do NOT use outside knowledge."""
 
 
 CLINICAL_EXTRACTION_PROMPT = """You are a clinical trials expert with deep knowledge of FDA/EMA regulatory history. Extract clinical highlights from the provided excerpts.
@@ -205,7 +210,9 @@ Please extract clinical highlights in JSON format:
             "result": "...",
             "statistical_significance": "...",
             "patient_population": "...",
-            "regulatory_implication": "How this clinical finding could affect regulatory approval. Reference a specific prior case where a similar clinical outcome (e.g., safety signal, endpoint miss, population concern) impacted FDA/EMA approval. Example: 'Cardiovascular safety signals in GLP-1 agonists led to FDA requiring a dedicated CVOT for Novo Nordisk's liraglutide (LEADER trial, 2016).' If no notable implication, use null."
+            "regulatory_implication": "How this clinical finding could affect regulatory approval. Reference a specific prior case where a similar clinical outcome (e.g., safety signal, endpoint miss, population concern) impacted FDA/EMA approval. Example: 'Cardiovascular safety signals in GLP-1 agonists led to FDA requiring a dedicated CVOT for Novo Nordisk's liraglutide (LEADER trial, 2016).' If no notable implication, use null.",
+            "source_chunk_ids": ["IDs of the excerpt chunks used, from the [Chunk ID: X] headers above"],
+            "evidence_quotes": ["1-2 short verbatim quotes from the excerpts that support this highlight"]
         }}
     ]
 }}
@@ -237,7 +244,9 @@ Please extract strategic highlights in JSON format:
             "category": "One of: Market Opportunity, Competitive Landscape, Regulatory Strategy, Partnership Potential, Intellectual Property, Commercial Strategy",
             "content": "Clear, readable summary of the strategic insight (2-4 sentences). Write in plain business language.",
             "importance": "High, Medium, or Low based on business impact",
-            "actionable_insight": "What action or decision this informs - be specific"
+            "actionable_insight": "What action or decision this informs - be specific",
+            "source_chunk_ids": ["IDs of the excerpt chunks used, from the [Chunk ID: X] headers above"],
+            "evidence_quotes": ["1-2 short verbatim quotes from the excerpts that support this insight"]
         }}
     ]
 }}
@@ -255,7 +264,8 @@ IMPORTANT INSTRUCTIONS:
 - If data shows "[not finalized]" or placeholder text, focus on what IS known and actionable.
 - Write insights that an executive could quickly understand and act upon.
 - Include specific numbers, dates, and percentages where available.
-- Extract only factual strategic information from the documents."""
+- Extract only factual strategic information from the documents.
+- Use ONLY the provided document excerpts. Do NOT use outside knowledge."""
 
 
 RISK_EXTRACTION_PROMPT = """You are a pharmaceutical risk analyst with deep knowledge of FDA/EMA regulatory history and drug development failures. Based on the following document excerpts, identify potential risks and concerns.
@@ -272,7 +282,9 @@ Please extract risks in JSON format:
             "description": "Clear, readable description of the risk (2-3 sentences). Explain the risk in plain language.",
             "evidence": "What specific data or information in the document supports this risk assessment",
             "mitigation": "Any mentioned mitigation strategies or recommendations",
-            "regulatory_implication": "How this risk could impact regulatory approval. Reference a specific prior case where a similar risk led to a regulatory setback (CRL, clinical hold, REMS, label restriction, advisory committee vote, or rejection). Example: 'Hepatotoxicity signals led to FDA requiring a REMS for Ocaliva (obeticholic acid) in 2016, and an eventual market withdrawal discussion in 2023.' If no notable precedent, use null."
+            "regulatory_implication": "How this risk could impact regulatory approval. Reference a specific prior case where a similar risk led to a regulatory setback (CRL, clinical hold, REMS, label restriction, advisory committee vote, or rejection). Example: 'Hepatotoxicity signals led to FDA requiring a REMS for Ocaliva (obeticholic acid) in 2016, and an eventual market withdrawal discussion in 2023.' If no notable precedent, use null.",
+            "source_chunk_ids": ["IDs of the excerpt chunks used, from the [Chunk ID: X] headers above"],
+            "evidence_quotes": ["1-2 short verbatim quotes from the excerpts that support this risk"]
         }}
     ]
 }}
@@ -310,7 +322,9 @@ Please extract regulatory insights in JSON format:
             "content": "Clear, readable summary of the regulatory information (2-4 sentences)",
             "importance": "high, medium, or low based on regulatory impact",
             "regulatory_implication": "How this finding could affect regulatory approval. Reference a specific prior FDA/EMA case, Warning Letter, Complete Response Letter, PDUFA action, or precedent where a similar regulatory situation impacted approval. Example: 'Incomplete CMC data led to a CRL for Cassiopea's Winlevi (2019), requiring 12 additional months of stability data.' If no notable implication, use null.",
-            "tags": ["relevant", "tags"]
+            "tags": ["relevant", "tags"],
+            "source_chunk_ids": ["IDs of the excerpt chunks used, from the [Chunk ID: X] headers above"],
+            "evidence_quotes": ["1-2 short verbatim quotes from the excerpts that support this item"]
         }}
     ]
 }}
@@ -348,7 +362,9 @@ Please extract manufacturing insights in JSON format:
             "content": "Clear, readable summary of the manufacturing information (2-4 sentences)",
             "importance": "high, medium, or low based on manufacturing impact",
             "regulatory_implication": "How this finding could affect regulatory approval. Reference a specific prior FDA/EMA case, Warning Letter, Form 483, CRL, or precedent where a similar issue impacted approval. Example: 'Endotoxin testing deficiencies led to FDA Form 483 for Sun Pharma (2019), delaying approval by 8 months.' If no regulatory implication, use null.",
-            "tags": ["relevant", "tags"]
+            "tags": ["relevant", "tags"],
+            "source_chunk_ids": ["IDs of the excerpt chunks used, from the [Chunk ID: X] headers above"],
+            "evidence_quotes": ["1-2 short verbatim quotes from the excerpts that support this item"]
         }}
     ]
 }}
@@ -386,7 +402,9 @@ Please extract IP insights in JSON format:
             "content": "Clear, readable summary of the IP information (2-4 sentences)",
             "importance": "high, medium, or low based on IP significance",
             "regulatory_implication": "How this IP situation could affect regulatory approval or market exclusivity. Reference a specific prior case (e.g., Paragraph IV challenge, patent cliff, Orange Book listing dispute). Example: 'Narrow composition-of-matter patents were successfully challenged in Amgen v. Sanofi (2023), leading to earlier biosimilar competition for Repatha.' If no notable implication, use null.",
-            "tags": ["relevant", "tags"]
+            "tags": ["relevant", "tags"],
+            "source_chunk_ids": ["IDs of the excerpt chunks used, from the [Chunk ID: X] headers above"],
+            "evidence_quotes": ["1-2 short verbatim quotes from the excerpts that support this item"]
         }}
     ]
 }}
@@ -422,7 +440,9 @@ Please extract commercial insights in JSON format:
             "content": "Clear, readable summary of the commercial information (2-4 sentences)",
             "importance": "high, medium, or low based on commercial significance",
             "regulatory_implication": "How this commercial factor could be affected by regulatory outcomes. Reference a specific prior case where regulatory decisions impacted commercialization. Example: 'Restricted labeling for Biogen's aducanumab (2021) limited payer coverage to ~2% of eligible patients despite FDA approval.' If no notable implication, use null.",
-            "tags": ["relevant", "tags"]
+            "tags": ["relevant", "tags"],
+            "source_chunk_ids": ["IDs of the excerpt chunks used, from the [Chunk ID: X] headers above"],
+            "evidence_quotes": ["1-2 short verbatim quotes from the excerpts that support this item"]
         }}
     ]
 }}
@@ -468,6 +488,7 @@ Raw findings:
 Return a JSON object with:
 - "items": a list of objects, each with:
   - "id": the EXACT id from the raw finding (integer)
+  - "title": a short descriptive title (5-10 words) that captures the finding's topic. Do NOT use raw section numbers (e.g. "3.2.1.1"), table IDs (e.g. "Table: table_12"), or document headings. Write a meaningful title like "Semaglutide Half-Life in T2DM Patients" or "Dose-Dependent Trough Concentration Increase".
   - "summary": a clear, readable 1-3 sentence summary of the finding. Remove any OCR artifacts, page numbers, redaction notices, or gibberish. If the raw text is mostly noise, write "No actionable finding" instead.
   - "confidence": "high" if the finding contains clear factual content, "medium" if partially useful, "low" if mostly noise
 
@@ -591,6 +612,11 @@ def _is_noise_chunk(text: str) -> bool:
         if empty_cells > len(pipe_segments) * 0.5:
             return True
 
+    # Table of contents entries (dotted leaders + page numbers)
+    toc_matches = len(re.findall(r"\.{4,}\s*\d+", text))
+    if toc_matches >= 2:
+        return True
+
     # After cleaning, check if text is just a section header with no substance
     cleaned = _clean_chunk_content(text)
     if len(cleaned) < 50:
@@ -599,7 +625,7 @@ def _is_noise_chunk(text: str) -> bool:
     return False
 
 
-def build_context_from_chunks(chunks: list[dict[str, Any]], max_tokens: int = 6000) -> str:
+def build_context_from_chunks(chunks: list[dict[str, Any]], max_tokens: int = 4000) -> str:
     """Build a structured context string from retrieved chunks.
 
     Separates text and table chunks, sorts by page order within each group,
@@ -637,16 +663,21 @@ def build_context_from_chunks(chunks: list[dict[str, Any]], max_tokens: int = 60
         source = metadata.get("source", "Unknown")
         page = metadata.get("start_page", "")
         section = metadata.get("section_heading", "")
+        chunk_id = chunk.get("id", "")
         chunk_type = metadata.get("chunk_type") or chunk.get("chunk_type", "text")
 
         if chunk_type == "table":
             header = f"[DATA TABLE: {section or 'Table'}"
+            if chunk_id:
+                header += f" | Chunk ID: {chunk_id}"
             if page:
                 header += f" | Page {page}"
             header += f" | Source: {source}]"
             table_chunks.append((header, content))
         else:
             header = f"[Section: {section or 'General'}"
+            if chunk_id:
+                header += f" | Chunk ID: {chunk_id}"
             if page:
                 header += f" | Page {page}"
             header += f" | Source: {source}]"

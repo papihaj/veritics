@@ -164,7 +164,7 @@ class DocumentProcessor:
             from docling.document_converter import PdfFormatOption
 
             pipeline_options = PdfPipelineOptions(
-                do_ocr=False,
+                do_ocr=True,
                 do_table_structure=True,
                 accelerator_options=AcceleratorOptions(
                     num_threads=4,
@@ -573,7 +573,12 @@ class DocumentProcessor:
                         query_text=query,
                         vectorizer=vectorizer,
                         n_results=15,
-                        where={"project_id": str(project_id)},
+                        where={
+                            "$and": [
+                                {"project_id": str(project_id)},
+                                {"source": source_filename},
+                            ]
+                        },
                     )
                     if results["ids"] and len(results["ids"]) > 0:
                         for i in range(len(results["ids"][0])):
@@ -631,11 +636,43 @@ class DocumentProcessor:
                 if not source_chunk_ids:
                     source_chunk_ids = [c["id"] for c in top_chunks if c.get("id")]
 
+                # Validate grounding: molecule name must appear in excerpts,
+                # and at least one evidence quote must be supported.
+                chunk_contents = [
+                    chunk_lookup[cid]["content"]
+                    for cid in source_chunk_ids
+                    if cid in chunk_lookup
+                ]
+                if not chunk_contents:
+                    return []
+
+                # Ensure the molecule name appears in the retrieved excerpts
+                name = extracted_data.get("name") or ""
+                normalized_name = normalize_text(name)
+                if not normalized_name:
+                    return []
+                normalized_chunks = [normalize_text(c) for c in chunk_contents if c]
+                if not any(normalized_name in chunk for chunk in normalized_chunks):
+                    return []
+
+                # Require at least one evidence quote grounded in the excerpts
+                # (not ALL — OCR artifacts in FDA PDFs can corrupt individual quotes)
+                if evidence_quotes:
+                    any_supported = any(
+                        any(normalize_text(q) in nc for nc in normalized_chunks)
+                        for q in evidence_quotes
+                        if q and normalize_text(q)
+                    )
+                    if not any_supported:
+                        return []
+
+                # Require at least one valid chunk ID (not all — LLM may
+                # hallucinate some IDs while getting others right)
+                valid_chunk_ids = [cid for cid in source_chunk_ids if cid in chunk_lookup]
                 valid_molecule = (
                     bool(extracted_data)
                     and extracted_data.get("name")
-                    and source_chunk_ids
-                    and all(cid in chunk_lookup for cid in source_chunk_ids)
+                    and len(valid_chunk_ids) > 0
                 )
                 if not valid_molecule:
                     return []
@@ -666,7 +703,7 @@ class DocumentProcessor:
                             ),
                             "key_findings": extracted_data.get("key_findings", []),
                             "evidence_quotes": evidence_quotes,
-                            "source_chunk_ids": source_chunk_ids,
+                            "source_chunk_ids": valid_chunk_ids,
                             "source": source_filename,
                         },
                     }
@@ -680,7 +717,7 @@ class DocumentProcessor:
                 require_credible_sources=require_credible,
                 credible_sources=CREDIBLE_SOURCES,
                 allow_unverified_sources=ALLOW_UNVERIFIED_COMPETITIVE_SOURCES,
-                strict_quote_matching=False,
+                strict_quote_matching=True,
             )
 
             chunk_lookup = build_chunk_lookup(top_chunks)
@@ -761,18 +798,25 @@ class DocumentProcessor:
 
         try:
             try:
-                deleted_count = (
+                # Only delete insights that came from this specific source file
+                existing = (
                     db.query(ProjectInsight)
                     .filter(
                         ProjectInsight.project_id == project_id,
                         ProjectInsight.category.in_(categories_to_extract),
                     )
-                    .delete()
+                    .all()
                 )
+                deleted_count = 0
+                for ins in existing:
+                    if (ins.extra_data or {}).get("source") == source_filename:
+                        db.delete(ins)
+                        deleted_count += 1
                 db.commit()
                 if deleted_count > 0:
                     logger.info(
-                        f"Cleared {deleted_count} existing insights for project {project_id}"
+                        f"Cleared {deleted_count} existing insights for project {project_id} "
+                        f"from source '{source_filename}'"
                     )
             except Exception as e:
                 logger.warning(f"Failed to clear existing insights: {e}")
@@ -994,10 +1038,12 @@ class DocumentProcessor:
                             summary = (
                                 item.get("summary") or item.get("content") or ""
                             ).strip()
+                            title = (item.get("title") or "").strip()
                             confidence = item.get("confidence", item.get("importance", "medium"))
                             if summary and confidence != "low":
                                 summaries[item_id] = {
                                     "summary": summary,
+                                    "title": title,
                                     "confidence": confidence,
                                 }
                         except (TypeError, ValueError):
@@ -1012,6 +1058,16 @@ class DocumentProcessor:
                 summary_data = summaries.get(c.id)
                 metadata = c.chunk_metadata or {}
                 section_heading = metadata.get("section_heading", "Key Finding")
+
+                # Use LLM-generated title if available, otherwise clean the section heading
+                if summary_data and summary_data.get("title"):
+                    display_title = summary_data["title"]
+                else:
+                    # Clean raw headings: strip "Table: table_12" and "3.2.1.1" prefixes
+                    display_title = re.sub(r"^Table:\s*table_\d+$", "Key Finding", section_heading)
+                    display_title = re.sub(r"^\d+(\.\d+)+\s*", "", display_title).strip()
+                    if not display_title:
+                        display_title = "Key Finding"
 
                 # Use summary if available, otherwise clean and truncate raw content
                 if summary_data:
@@ -1045,7 +1101,7 @@ class DocumentProcessor:
                     project_id=project_id,
                     category="key_finding",
                     insight_type="finding",
-                    title=section_heading,
+                    title=display_title,
                     content=content,
                     importance=importance,
                     extra_data={

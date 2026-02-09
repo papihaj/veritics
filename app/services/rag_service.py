@@ -161,6 +161,31 @@ def _resolve_insight_page(db: Session, insight: ProjectInsight) -> int | None:
         insight.content,
     )
 
+_BOILERPLATE_PATTERNS = re.compile(
+    r"^(center for drug evaluation and research|"
+    r"department of health and human services|"
+    r"food and drug administration|"
+    r"application number|"
+    r"approval\s*(granted|letter)|"
+    r"nda\s*\d|"
+    r"bla\s*\d|"
+    r"this is to certify|"
+    r"reference id|"
+    r"u\.?s\.?\s*department)",
+    re.IGNORECASE,
+)
+
+
+def _is_boilerplate(text: str) -> bool:
+    """Return True if text looks like a document cover-page header or stamp."""
+    cleaned = text.strip().lower()
+    # Very short all-caps style headers
+    if len(cleaned) < 80 and cleaned.upper() == cleaned.rstrip(".").upper():
+        if _BOILERPLATE_PATTERNS.search(cleaned):
+            return True
+    return bool(_BOILERPLATE_PATTERNS.match(cleaned))
+
+
 CHATBOT_SECTION_KEYWORDS = {
     "Program Overview & Corporate": ["program overview", "corporate", "company overview"],
     "Preclinical/Biology": ["preclinical", "biology", "in vitro", "in vivo"],
@@ -585,6 +610,8 @@ def get_key_findings(db: Session, project_id: int) -> tuple[list[dict[str, Any]]
                 continue
             if len(content_clean) < 30:
                 continue
+            if _is_boilerplate(content_clean):
+                continue
             chosen = ins
             break
         if not chosen:
@@ -617,11 +644,14 @@ def get_key_findings(db: Session, project_id: int) -> tuple[list[dict[str, Any]]
         )
         # Try to match key_finding insights to missing categories by section heading
         cat_label_map = dict(section_categories)
+        used_kf_ids: set[int] = set()
         for cat_key in missing_categories:
             cat_label = cat_label_map.get(cat_key)
             if not cat_label:
                 continue
             for kf in kf_insights:
+                if kf.id in used_kf_ids:
+                    continue
                 if not kf.content:
                     continue
                 source = (kf.extra_data or {}).get("source")
@@ -634,6 +664,10 @@ def get_key_findings(db: Session, project_id: int) -> tuple[list[dict[str, Any]]
                     continue
                 if len(content_clean) < 30:
                     continue
+                # Skip document cover-page boilerplate
+                if _is_boilerplate(content_clean):
+                    continue
+                used_kf_ids.add(kf.id)
                 results.append({
                     "id": kf.id,
                     "content": kf.content,

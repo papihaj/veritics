@@ -112,7 +112,8 @@ export function useFileUpload(projectId: number) {
   const queryClient = useQueryClient();
 
   const uploadMutation = useMutation({
-    mutationFn: (file: File) => projectsApi.uploadFile(projectId, file),
+    mutationFn: (input: { file: File; signal?: AbortSignal }) =>
+      projectsApi.uploadFile(projectId, input.file, { signal: input.signal }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['project', projectId] });
       queryClient.invalidateQueries({ queryKey: ['projects'] });

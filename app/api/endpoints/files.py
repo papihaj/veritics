@@ -7,6 +7,7 @@ from app.db.schema import Chunk
 from app.extraction.vectorizer import get_vectorizer
 from app.models.chroma_client import ChromaClient
 from app.schemas import SearchRequest
+from app.services.s3_service import delete_file as s3_delete
 from app.services.s3_service import upload_file as s3_upload
 
 router = APIRouter()
@@ -39,6 +40,26 @@ async def list_files(user=Depends(get_current_user)):
     """List all files for the current user."""
     response = supabase.table("files").select("*").eq("user_id", user.id).execute()
     return {"files": response.data}
+
+
+@router.delete("/files/{s3_key:path}")
+async def delete_file(s3_key: str, user=Depends(get_current_user)):
+    """Delete a file from S3 and remove it from Supabase."""
+    record = (
+        supabase.table("files")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("s3_key", s3_key)
+        .execute()
+    )
+
+    if not record.data:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    s3_delete(s3_key)
+    supabase.table("files").delete().eq("user_id", user.id).eq("s3_key", s3_key).execute()
+
+    return {"status": "deleted", "s3_key": s3_key}
 
 
 # ── Vector / chunk endpoints ───────────────────────────────────────────────

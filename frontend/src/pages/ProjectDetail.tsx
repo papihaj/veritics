@@ -332,7 +332,7 @@ function FileTableRow({
             size="icon"
             className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity text-gray-400 hover:text-red-500"
             onClick={() => onDelete(file.id)}
-            disabled={isDeleting || currentStatus === "processing"}
+            disabled={isDeleting}
             title="Delete file"
           >
             {isDeleting ? (
@@ -350,16 +350,20 @@ function FileTableRow({
 // Notion-style documents table
 function DocumentsTable({
   files,
+  uploadingFiles,
   projectId,
   onDelete,
   isDeleting,
   onRefresh,
+  onCancelUpload,
 }: {
   files: ProjectFile[];
+  uploadingFiles: { id: string; filename: string }[];
   projectId: number;
   onDelete: (fileId: number) => void;
   isDeleting: boolean;
   onRefresh: () => void;
+  onCancelUpload: (id: string) => void;
 }) {
   return (
     <div className="-mx-4">
@@ -379,6 +383,41 @@ function DocumentsTable({
           </tr>
         </thead>
         <tbody>
+          {uploadingFiles.map((file) => (
+            <tr key={file.id} className="border-b border-gray-100 bg-gray-50/40">
+              <td className="py-3 px-3">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <p className="font-medium text-sm text-gray-900 truncate">{file.filename}</p>
+                    <p className="text-xs text-gray-500">Uploading...</p>
+                  </div>
+                </div>
+              </td>
+              <td className="py-3 px-3 whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Uploading
+                </span>
+              </td>
+              <td className="py-3 px-3">
+                <span className="text-xs text-gray-400">—</span>
+              </td>
+              <td className="py-1 px-2">
+                <div className="flex flex-col items-center gap-0.5">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-gray-400 hover:text-red-500"
+                    onClick={() => onCancelUpload(file.id)}
+                    title="Cancel upload"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                </div>
+              </td>
+            </tr>
+          ))}
           {files.map((file) => (
             <FileTableRow
               key={file.id}
@@ -514,6 +553,9 @@ export default function ProjectDetail() {
   const { project, isLoading, refetch } = useProject(numericProjectId);
   const { uploadFile, isUploading } = useFileUpload(numericProjectId);
   const { deleteFile, isDeleting } = useFileDelete(numericProjectId);
+  const [uploadingFiles, setUploadingFiles] = useState<
+    { id: string; filename: string; controller: AbortController }[]
+  >([]);
 
   const handleDelete = async (fileId: number) => {
     try {
@@ -529,11 +571,18 @@ export default function ProjectDetail() {
     if (!files || files.length === 0) return;
 
     for (const file of Array.from(files)) {
+      const controller = new AbortController();
+      const tempId = `${Date.now()}-${file.name}-${Math.random().toString(36).slice(2, 8)}`;
+      setUploadingFiles((prev) => [...prev, { id: tempId, filename: file.name, controller }]);
       try {
-        await uploadFile(file);
+        await uploadFile({ file, signal: controller.signal });
+        setUploadingFiles((prev) => prev.filter((item) => item.id !== tempId));
         refetch();
       } catch (error) {
-        console.error("Failed to upload file:", error);
+        if (!(error instanceof Error && error.name === "AbortError")) {
+          console.error("Failed to upload file:", error);
+        }
+        setUploadingFiles((prev) => prev.filter((item) => item.id !== tempId));
       }
     }
 
@@ -541,6 +590,16 @@ export default function ProjectDetail() {
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+  };
+
+  const handleCancelUpload = (id: string) => {
+    setUploadingFiles((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) {
+        target.controller.abort();
+      }
+      return prev.filter((item) => item.id !== id);
+    });
   };
 
   if (isLoading) {
@@ -638,10 +697,12 @@ export default function ProjectDetail() {
               ) : (
                 <DocumentsTable
                   files={project.files}
+                  uploadingFiles={uploadingFiles.map(({ id, filename }) => ({ id, filename }))}
                   projectId={numericProjectId}
                   onDelete={handleDelete}
                   isDeleting={isDeleting}
                   onRefresh={refetch}
+                  onCancelUpload={handleCancelUpload}
                 />
               )}
             </GlassCard>

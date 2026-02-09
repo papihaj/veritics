@@ -1,7 +1,7 @@
 import json
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -463,23 +463,19 @@ async def stream_source_file_by_filename(
         if not project_file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        body, content_type, content_length = get_object_stream(project_file.s3_key)
+        body, _content_type, _content_length = get_object_stream(project_file.s3_key)
 
-        def iter_file():
-            for chunk in body.iter_chunks(chunk_size=1024 * 1024):
-                if chunk:
-                    yield chunk
+        # pdf.js needs the full file (random access), not a stream.
+        # Read into memory so the response has Content-Length and works with pdf.js.
+        file_bytes = body.read()
 
-        headers = {
-            "Content-Disposition": f'inline; filename="{project_file.filename}"',
-        }
-        if content_length is not None:
-            headers["Content-Length"] = str(content_length)
-
-        return StreamingResponse(
-            iter_file(),
-            media_type=content_type or "application/octet-stream",
-            headers=headers,
+        return Response(
+            content=file_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{project_file.filename}"',
+                "Content-Length": str(len(file_bytes)),
+            },
         )
     except HTTPException:
         raise

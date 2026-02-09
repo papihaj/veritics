@@ -170,6 +170,11 @@ export interface UploadResponse {
   s3_key: string;
 }
 
+export interface DeleteResponse {
+  status: string;
+  s3_key: string;
+}
+
 // Auth API
 export const authApi = {
   async login(data: LoginRequest): Promise<LoginResponse> {
@@ -202,13 +207,17 @@ export const authApi = {
 
 // Files API
 export const filesApi = {
-  async upload(file: File): Promise<UploadResponse> {
+  async upload(
+    file: File,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<UploadResponse> {
     const formData = new FormData();
     formData.append('file', file);
 
     const response = await fetchWithAuth('/upload', {
       method: 'POST',
       body: formData,
+      signal: options.signal,
     });
     return response.json();
   },
@@ -216,6 +225,13 @@ export const filesApi = {
   async list(): Promise<FilesResponse> {
     const response = await fetchWithAuth('/files', {
       method: 'GET',
+    });
+    return response.json();
+  },
+
+  async delete(s3Key: string): Promise<DeleteResponse> {
+    const response = await fetchWithAuth(`/files/${encodeURIComponent(s3Key)}`, {
+      method: 'DELETE',
     });
     return response.json();
   },
@@ -533,13 +549,18 @@ export const projectsApi = {
     return response.json();
   },
 
-  async uploadFile(projectId: number, file: File): Promise<{ id: number; filename: string; status: string; message: string }> {
+  async uploadFile(
+    projectId: number,
+    file: File,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<{ id: number; filename: string; status: string; message: string }> {
     const formData = new FormData();
     formData.append('file', file);
 
     const response = await fetchWithAuth(`/projects/${projectId}/files`, {
       method: 'POST',
       body: formData,
+      signal: options.signal,
     });
     return response.json();
   },
