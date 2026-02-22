@@ -3,6 +3,7 @@ from pydantic import BaseModel
 
 from app.core.security import supabase
 from app.schemas import AuthRequest
+import logging
 
 router = APIRouter()
 
@@ -18,7 +19,8 @@ async def signup(request: AuthRequest):
         response = supabase.auth.sign_up({"email": request.email, "password": request.password})
         return {"message": "User created", "user_id": response.user.id}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        logging.error(f"Signup error for {request.email}: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"Signup failed: {str(e)}")
 
 
 @router.post("/login")
@@ -34,8 +36,10 @@ async def login(request: AuthRequest):
             "token_type": "bearer",
             "expires_in": response.session.expires_in,
         }
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+    except Exception as e:
+        # Log the actual error for debugging
+        logging.error(f"Login error for {request.email}: {str(e)}")
+        raise HTTPException(status_code=401, detail=f"Invalid credentials: {str(e)}")
 
 
 @router.post("/refresh")
