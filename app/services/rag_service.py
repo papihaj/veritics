@@ -7,7 +7,7 @@ from app.db.schema import Chunk, ProjectFile, ProjectInsight
 from app.extraction.vectorizer import get_vectorizer
 from app.intelligence.llm_client import build_context_from_chunks, get_llm_client
 from app.intelligence.reranker import get_reranker
-from app.models.chroma_client import get_chroma_client
+from app.models.pinecone_client import get_pinecone_client
 
 # ---------------------------------------------------------------------------
 # Static metadata used by get_asset_sections
@@ -261,6 +261,7 @@ def _search_chunks(
                 query_embedding=query_embedding,
                 n_results=n_results,
                 where={"project_id": str(project_id)},
+                namespace=f"project_{project_id}",
             )
             if not results.get("ids") or not results["ids"][0]:
                 continue
@@ -1089,7 +1090,7 @@ def answer_question(
     section: str,
 ) -> tuple[str, list[dict[str, Any]]]:
     vectorizer = get_vectorizer()
-    chroma_client = get_chroma_client()
+    chroma_client = get_pinecone_client()
 
     # Prefer pre-extracted ProjectInsight data (same as Asset Hub) for relevance
     insight_context_lines: list[str] = []

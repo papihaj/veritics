@@ -11,10 +11,10 @@ from typing import Any
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from app.core.config import EMBEDDING_MODEL
+from app.core.config import EMBEDDING_MODEL, PINECONE_INDEX_NAME
 from app.db.schema import Chunk, SessionLocal
 from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
-from app.models.chroma_client import ChromaClient
+from app.models.pinecone_client import PineconeClient
 
 
 def load_chunks_from_json(json_path: str) -> dict[str, Any]:
@@ -90,12 +90,13 @@ def process_key_finding_chunk(
     }
 
 
-def ingest_chunks(json_path: str, document_id: int = None) -> dict[str, Any]:
+def ingest_chunks(json_path: str, project_id: int, document_id: int = None) -> dict[str, Any]:
     """
     Main ingestion function: load chunks, vectorize, and store.
 
     Args:
         json_path: Path to chunks JSON file
+        project_id: Project ID for namespace isolation (required)
         document_id: Optional database ID of the source document
 
     Returns:
@@ -107,12 +108,12 @@ def ingest_chunks(json_path: str, document_id: int = None) -> dict[str, Any]:
     metadata = data.get("metadata", {})
     source = metadata.get("source", "unknown")
 
-    # Initialize vectorizer and Chroma client
+    # Initialize vectorizer and Pinecone client
     print("Initializing vectorizer...")
     vectorizer = Vectorizer()
 
-    print("Initializing Chroma client...")
-    chroma_client = ChromaClient()
+    print("Initializing Pinecone client...")
+    chroma_client = PineconeClient()
 
     # Initialize database session
     db = SessionLocal()
@@ -151,14 +152,15 @@ def ingest_chunks(json_path: str, document_id: int = None) -> dict[str, Any]:
     texts = [prepare_chunk_for_embedding(chunk) for chunk in all_chunks]
     embeddings = vectorizer.embed_batch(texts, batch_size=32, show_progress=True)
 
-    # Prepare data for Chroma
+    # Prepare data for Pinecone
     chroma_ids = [chunk["id"] for chunk in all_chunks]
     chroma_documents = texts
     chroma_metadatas = []
 
     for chunk in all_chunks:
-        # Flatten metadata for Chroma (convert nested dicts to strings)
+        # Flatten metadata for Pinecone - include project_id for filtering
         flat_metadata = {
+            "project_id": str(project_id),
             "chunk_type": chunk["chunk_type"],
             "chunk_index": chunk["chunk_index"],
         }
@@ -169,13 +171,14 @@ def ingest_chunks(json_path: str, document_id: int = None) -> dict[str, Any]:
 
         chroma_metadatas.append(flat_metadata)
 
-    # Store in Chroma
-    print("Storing vectors in Chroma...")
+    # Store in Pinecone with project namespace
+    print(f"Storing vectors in Pinecone (namespace: project_{project_id})...")
     chroma_client.add_chunks(
         ids=chroma_ids,
         embeddings=embeddings,
         documents=chroma_documents,
         metadatas=chroma_metadatas,
+        namespace=f"project_{project_id}",
     )
 
     # Store in SQLite database
@@ -183,6 +186,7 @@ def ingest_chunks(json_path: str, document_id: int = None) -> dict[str, Any]:
     for chunk in all_chunks:
         db_chunk = Chunk(
             document_id=document_id,
+            project_id=project_id,
             chunk_index=chunk["chunk_index"],
             chunk_type=chunk["chunk_type"],
             content=chunk["content"],
@@ -203,7 +207,10 @@ def ingest_chunks(json_path: str, document_id: int = None) -> dict[str, Any]:
         "key_finding_chunks": sum(1 for c in all_chunks if c["chunk_type"] == "key_finding"),
         "source": source,
         "embedding_model": EMBEDDING_MODEL,
-        "chroma_count": chroma_client.count(),
+        "pinecone_index": PINECONE_INDEX_NAME,
+        "namespace": f"project_{project_id}",
+        "namespace_count": chroma_client.count(namespace=f"project_{project_id}"),
+        "total_vectors": chroma_client.count(),
     }
 
     print("\n=== Ingestion Complete ===")
@@ -212,24 +219,45 @@ def ingest_chunks(json_path: str, document_id: int = None) -> dict[str, Any]:
     print(f"  - Table chunks: {stats['table_chunks']}")
     print(f"  - Key finding chunks: {stats['key_finding_chunks']}")
     print(f"Embedding model: {stats['embedding_model']}")
-    print(f"Total vectors in Chroma: {stats['chroma_count']}")
+    print(f"Pinecone index: {stats['pinecone_index']}")
+    print(f"Namespace: {stats['namespace']}")
+    print(f"Vectors in namespace: {stats['namespace_count']}")
+    print(f"Total vectors in index: {stats['total_vectors']}")
 
     return stats
 
 
 if __name__ == "__main__":
+    import argparse
+
     # Default to the ozempic chunks file
     default_path = (
         Path(__file__).parent.parent.parent / "data" / "outputs" / "chunk" / "ozempic_chunks.json"
     )
 
-    if len(sys.argv) > 1:
-        json_path = sys.argv[1]
-    else:
-        json_path = str(default_path)
+    parser = argparse.ArgumentParser(description="Ingest document chunks into Pinecone")
+    parser.add_argument(
+        "json_path",
+        nargs="?",
+        default=str(default_path),
+        help="Path to chunks JSON file (default: data/outputs/chunk/ozempic_chunks.json)",
+    )
+    parser.add_argument(
+        "--project-id",
+        type=int,
+        required=True,
+        help="Project ID for namespace isolation (required)",
+    )
+    parser.add_argument(
+        "--document-id",
+        type=int,
+        help="Optional document ID for database tracking",
+    )
 
-    if not Path(json_path).exists():
-        print(f"Error: File not found: {json_path}")
+    args = parser.parse_args()
+
+    if not Path(args.json_path).exists():
+        print(f"Error: File not found: {args.json_path}")
         sys.exit(1)
 
-    ingest_chunks(json_path)
+    ingest_chunks(args.json_path, args.project_id, args.document_id)

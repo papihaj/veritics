@@ -19,9 +19,15 @@ EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "huggingface")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5")
 EMBEDDING_DIMENSION = 768
 
-# Chroma Configuration
+# Chroma Configuration (legacy - being replaced by Pinecone)
 CHROMA_DIR = DATA_DIR / "chroma"
 CHROMA_COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "pharma_chunks_bge")
+
+# Pinecone Configuration
+PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
+PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME", "pharma-chunks")
+PINECONE_CLOUD = os.getenv("PINECONE_CLOUD", "aws")
+PINECONE_REGION = os.getenv("PINECONE_REGION", "us-east-1")
 
 # Source credibility configuration (for competitive/market analysis)
 DEFAULT_CREDIBLE_SOURCES = [

@@ -146,4 +146,5 @@ Required:
 - **Frontend**: React 18 + Vite + TypeScript + Tailwind + shadcn/ui
 - **Auth**: Supabase Auth
 - **Storage**: AWS S3
-- **LLM**: HuggingFace Inference API
+- **Vector Database**: Pinecone (serverless)
+- **LLM**: HuggingFace Inference API / Ollama
