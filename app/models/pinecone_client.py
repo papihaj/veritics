@@ -5,7 +5,7 @@ Pinecone vector database client for storing and retrieving document chunks.
 import threading
 from typing import Any
 
-from pinecone import Pinecone, ServerlessSpec
+from pinecone import Pinecone
 
 from app.core.config import (
     EMBEDDING_DIMENSION,
@@ -69,8 +69,8 @@ class PineconeClient:
         """
         # Prepare vectors for upsert - include document content in metadata
         vectors = []
-        for i, (vid, embedding, document, metadata) in enumerate(
-            zip(ids, embeddings, documents, metadatas)
+        for _i, (vid, embedding, document, metadata) in enumerate(
+            zip(ids, embeddings, documents, metadatas, strict=False)
         ):
             # Add document text to metadata for retrieval
             full_metadata = {**metadata, "text": document}

@@ -68,7 +68,7 @@ async def delete_file(s3_key: str, user=Depends(get_current_user)):
 @router.post("/search/vectors")
 async def vector_search(request: SearchRequest, user=Depends(get_current_user)):
     """Semantic search across document chunks using vector similarity.
-    
+
     Note: This is a legacy endpoint that searches across all projects.
     For project-scoped search, use the project-specific RAG endpoints.
     """

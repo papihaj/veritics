@@ -1,9 +1,10 @@
+import logging
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.core.security import supabase
 from app.schemas import AuthRequest
-import logging
 
 router = APIRouter()
 
