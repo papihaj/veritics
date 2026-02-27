@@ -42,7 +42,7 @@ from app.intelligence.llm_client import (
     get_llm_client,
 )
 from app.intelligence.reranker import get_reranker
-from app.models.chroma_client import ChromaClient
+from app.models.pinecone_client import PineconeClient
 
 # Configure logging for pipeline
 logger = logging.getLogger(__name__)
@@ -143,10 +143,10 @@ class DocumentProcessor:
             self.vectorizer = get_vectorizer()
         return self.vectorizer
 
-    def _get_chroma_client(self) -> ChromaClient:
-        """Lazy load ChromaDB client."""
+    def _get_vector_client(self) -> PineconeClient:
+        """Lazy load Pinecone vector database client."""
         if self.chroma_client is None:
-            self.chroma_client = ChromaClient()
+            self.chroma_client = PineconeClient()
         return self.chroma_client
 
     def _get_llm_client(self):
@@ -334,7 +334,7 @@ class DocumentProcessor:
         Returns the number of chunks stored.
         """
         vectorizer = self._get_vectorizer()
-        chroma_client = self._get_chroma_client()
+        chroma_client = self._get_vector_client()
         db = SessionLocal()
 
         try:
@@ -399,9 +399,13 @@ class DocumentProcessor:
 
                 chroma_metadatas.append(flat_metadata)
 
-            # Store in ChromaDB
+            # Store in Pinecone with project namespace
             chroma_client.add_chunks(
-                ids=chroma_ids, embeddings=embeddings, documents=texts, metadatas=chroma_metadatas
+                ids=chroma_ids,
+                embeddings=embeddings,
+                documents=texts,
+                metadatas=chroma_metadatas,
+                namespace=f"project_{project_id}",
             )
 
             # Store in SQLite
@@ -561,7 +565,7 @@ class DocumentProcessor:
 
         def _run_category(category: str, config: dict[str, Any]) -> list[dict[str, Any]]:
             vectorizer = get_vectorizer()
-            chroma_client = ChromaClient()
+            chroma_client = PineconeClient()
             llm = get_llm_client()
 
             relevant_chunks: list[dict[str, Any]] = []
@@ -579,6 +583,7 @@ class DocumentProcessor:
                                 {"source": source_filename},
                             ]
                         },
+                        namespace=f"project_{project_id}",
                     )
                     if results["ids"] and len(results["ids"]) > 0:
                         for i in range(len(results["ids"][0])):
@@ -940,7 +945,7 @@ class DocumentProcessor:
                 "safety concerns, adverse events, limitations, benefit-risk assessment",
                 "primary endpoint results, statistical significance, efficacy summary",
             ]
-            chroma_client = self._get_chroma_client()
+            chroma_client = self._get_vector_client()
             vectorizer = self._get_vectorizer()
 
             seen_chunk_ids = {c.id for c in heuristic_chunks}
@@ -952,6 +957,7 @@ class DocumentProcessor:
                         vectorizer=vectorizer,
                         n_results=10,
                         where={"project_id": str(project_id)},
+                        namespace=f"project_{project_id}",
                     )
                     if results["ids"] and results["ids"][0]:
                         for i in range(len(results["ids"][0])):

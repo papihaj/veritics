@@ -5,7 +5,7 @@ from app.api.deps import get_current_user, get_db
 from app.core.security import supabase
 from app.db.schema import Chunk
 from app.extraction.vectorizer import get_vectorizer
-from app.models.chroma_client import ChromaClient
+from app.models.pinecone_client import PineconeClient
 from app.schemas import SearchRequest
 from app.services.s3_service import delete_file as s3_delete
 from app.services.s3_service import upload_file as s3_upload
@@ -67,10 +67,14 @@ async def delete_file(s3_key: str, user=Depends(get_current_user)):
 
 @router.post("/search/vectors")
 async def vector_search(request: SearchRequest, user=Depends(get_current_user)):
-    """Semantic search across document chunks using vector similarity."""
+    """Semantic search across document chunks using vector similarity.
+
+    Note: This is a legacy endpoint that searches across all projects.
+    For project-scoped search, use the project-specific RAG endpoints.
+    """
     try:
         vectorizer = get_vectorizer()
-        chroma_client = ChromaClient()
+        chroma_client = PineconeClient()
 
         where_filter = {"chunk_type": request.chunk_type} if request.chunk_type else None
 
@@ -174,9 +178,9 @@ async def get_vector_stats(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """Vector database statistics."""
+    """Vector database statistics (across all namespaces)."""
     try:
-        chroma_client = ChromaClient()
+        chroma_client = PineconeClient()
 
         total_chunks = db.query(Chunk).count()
         text_chunks = db.query(Chunk).filter(Chunk.chunk_type == "text").count()

@@ -2,17 +2,26 @@
 Quick test script to verify vector search functionality.
 """
 
+import sys
+
 from app.db.schema import Chunk, SessionLocal
 from app.extraction.vectorizer import Vectorizer
-from app.models.chroma_client import ChromaClient
+from app.models.pinecone_client import PineconeClient
 
 
-def test_vector_search():
-    """Test semantic search on ingested chunks."""
+def test_vector_search(project_id: int = 1):
+    """Test semantic search on ingested chunks.
+    
+    Args:
+        project_id: Project ID to search within (default: 1)
+    """
 
-    print("Initializing vectorizer and Chroma client...")
+    print("Initializing vectorizer and Pinecone client...")
     vectorizer = Vectorizer()
-    chroma_client = ChromaClient()
+    chroma_client = PineconeClient()
+    namespace = f"project_{project_id}"
+    
+    print(f"Searching in namespace: {namespace}")
 
     # Test queries
     queries = [
@@ -29,7 +38,8 @@ def test_vector_search():
         results = chroma_client.search_by_text(
             query_text=query,
             vectorizer=vectorizer,
-            n_results=3
+            n_results=3,
+            namespace=namespace
         )
 
         if results["ids"] and len(results["ids"]) > 0:
@@ -52,13 +62,22 @@ def test_vector_search():
     text = db.query(Chunk).filter(Chunk.chunk_type == "text").count()
     table = db.query(Chunk).filter(Chunk.chunk_type == "table").count()
     key_finding = db.query(Chunk).filter(Chunk.chunk_type == "key_finding").count()
+    
+    # Project-specific counts
+    project_total = db.query(Chunk).filter(Chunk.project_id == project_id).count()
     db.close()
 
     print(f"Total chunks in database: {total}")
     print(f"  - Text: {text}")
     print(f"  - Tables: {table}")
     print(f"  - Key findings: {key_finding}")
-    print(f"Total vectors in Chroma: {chroma_client.count()}")
+    print(f"\nProject {project_id} chunks: {project_total}")
+    print(f"Vectors in namespace '{namespace}': {chroma_client.count(namespace=namespace)}")
+    print(f"Total vectors in Pinecone index: {chroma_client.count()}")
+
 
 if __name__ == "__main__":
-    test_vector_search()
+    # Allow passing project_id as command line argument
+    project_id = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    print(f"Testing vector search for project {project_id}...")
+    test_vector_search(project_id)

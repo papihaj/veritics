@@ -5,7 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.schema import Chunk, Comment, Document, Project, ProjectFile, ProjectInsight
-from app.models.chroma_client import get_chroma_client
+from app.models.pinecone_client import get_pinecone_client
 from app.services.s3_service import delete_file as s3_delete
 
 logger = logging.getLogger(__name__)
@@ -318,18 +318,20 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
     # Delete comments referencing this file (FK on project_files.id)
     db.query(Comment).filter(Comment.file_id == file_id).delete()
 
-    # ChromaDB + SQLite chunks / document
+    # Pinecone + SQLite chunks / document
     if project_file.document_id and project_file.status not in ("pending", "processing"):
         try:
             chunks = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).all()
             chroma_ids = [c.chroma_id for c in chunks if c.chroma_id]
             if chroma_ids:
-                chroma = get_chroma_client()
-                # Batch deletes to avoid SQLite variable limits
-                for i in range(0, len(chroma_ids), 100):
-                    chroma.delete_chunks(chroma_ids[i : i + 100])
+                chroma = get_pinecone_client()
+                # Batch deletes (Pinecone can handle larger batches than ChromaDB)
+                for i in range(0, len(chroma_ids), 1000):
+                    chroma.delete_chunks(
+                        chroma_ids[i : i + 1000], namespace=f"project_{project_id}"
+                    )
         except Exception as e:
-            logger.warning(f"Failed to delete from ChromaDB: {e}")
+            logger.warning(f"Failed to delete from Pinecone: {e}")
 
         db.query(Chunk).filter(Chunk.document_id == project_file.document_id).delete()
         db.query(Document).filter(Document.id == project_file.document_id).delete()
@@ -353,17 +355,19 @@ def reset_file_for_reprocess(db: Session, project_id: int, file_id: int) -> bool
     if not project_file:
         return False
 
-    # Delete ChromaDB vectors + SQLite chunks for the old document
+    # Delete Pinecone vectors + SQLite chunks for the old document
     if project_file.document_id:
         try:
             chunks = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).all()
             chroma_ids = [c.chroma_id for c in chunks if c.chroma_id]
             if chroma_ids:
-                chroma = get_chroma_client()
-                for i in range(0, len(chroma_ids), 100):
-                    chroma.delete_chunks(chroma_ids[i : i + 100])
+                chroma = get_pinecone_client()
+                for i in range(0, len(chroma_ids), 1000):
+                    chroma.delete_chunks(
+                        chroma_ids[i : i + 1000], namespace=f"project_{project_id}"
+                    )
         except Exception as e:
-            logger.warning(f"Failed to delete from ChromaDB during reprocess: {e}")
+            logger.warning(f"Failed to delete from Pinecone during reprocess: {e}")
 
         db.query(Chunk).filter(Chunk.document_id == project_file.document_id).delete()
         db.query(Document).filter(Document.id == project_file.document_id).delete()
@@ -396,10 +400,18 @@ def delete_project(db: Session, project_id: int, user_id: str):
     # Delete all comments (must go before files due to FK on project_files.id)
     db.query(Comment).filter(Comment.project_id == project_id).delete()
 
-    # Delete all project files (this handles S3, ChromaDB, chunks, documents)
+    # Delete all project files (this handles S3, Pinecone, chunks, documents)
     project_files = db.query(ProjectFile).filter(ProjectFile.project_id == project_id).all()
     for pf in project_files:
         delete_project_file(db, project_id, pf.id)
+
+    # Efficiently delete entire namespace from Pinecone (cleanup any remaining vectors)
+    try:
+        pinecone = get_pinecone_client()
+        pinecone.delete_namespace(f"project_{project_id}")
+        logger.info(f"Deleted Pinecone namespace for project {project_id}")
+    except Exception as e:
+        logger.warning(f"Failed to delete Pinecone namespace: {e}")
 
     # Delete all project insights
     db.query(ProjectInsight).filter(ProjectInsight.project_id == project_id).delete()
