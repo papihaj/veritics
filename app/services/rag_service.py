@@ -4,10 +4,25 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.db.schema import Chunk, ProjectFile, ProjectInsight
-from app.extraction.vectorizer import get_vectorizer
 from app.intelligence.llm_client import build_context_from_chunks, get_llm_client
-from app.intelligence.reranker import get_reranker
-from app.models.pinecone_client import get_pinecone_client
+
+
+def _get_vectorizer():
+    from app.extraction.vectorizer import get_vectorizer
+
+    return get_vectorizer()
+
+
+def _get_reranker():
+    from app.intelligence.reranker import get_reranker
+
+    return get_reranker()
+
+
+def _get_pinecone_client():
+    from app.models.pinecone_client import get_pinecone_client
+
+    return get_pinecone_client()
 
 # ---------------------------------------------------------------------------
 # Static metadata used by get_asset_sections
@@ -283,7 +298,7 @@ def _search_chunks(
     # Apply cross-encoder reranking if a rerank query is provided
     if rerank_query and len(all_chunks) > 1:
         try:
-            reranker = get_reranker()
+            reranker = _get_reranker()
             all_chunks = reranker.rerank(rerank_query, all_chunks, top_k=rerank_top_k)
         except Exception:
             # Fall back to embedding-distance ordering
@@ -1089,8 +1104,8 @@ def answer_question(
     question: str,
     section: str,
 ) -> tuple[str, list[dict[str, Any]]]:
-    vectorizer = get_vectorizer()
-    chroma_client = get_pinecone_client()
+    vectorizer = _get_vectorizer()
+    chroma_client = _get_pinecone_client()
 
     # Prefer pre-extracted ProjectInsight data (same as Asset Hub) for relevance
     insight_context_lines: list[str] = []

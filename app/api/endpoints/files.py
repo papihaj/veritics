@@ -4,7 +4,6 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.core.security import supabase
 from app.db.schema import Chunk
-from app.extraction.vectorizer import get_vectorizer
 from app.models.pinecone_client import PineconeClient
 from app.schemas import SearchRequest
 from app.services.s3_service import delete_file as s3_delete
@@ -73,6 +72,8 @@ async def vector_search(request: SearchRequest, user=Depends(get_current_user)):
     For project-scoped search, use the project-specific RAG endpoints.
     """
     try:
+        from app.extraction.vectorizer import get_vectorizer
+
         vectorizer = get_vectorizer()
         chroma_client = PineconeClient()
 
