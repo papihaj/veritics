@@ -77,6 +77,29 @@ if [ -n "$STAGED_TS_FILES" ]; then
 fi
 
 # ============================================
+# Backend tests (always run when committing)
+# ============================================
+echo "Running backend tests..."
+if command -v pytest &> /dev/null; then
+    if ! pytest tests/ -q --tb=line 2>/dev/null; then
+        echo -e "${RED}Backend tests failed. Run 'pytest tests/ -v' for details.${NC}"
+        FAILED=1
+    else
+        echo -e "${GREEN}✓ Backend tests passed${NC}"
+    fi
+elif python3 -m pytest --version &> /dev/null; then
+    if ! python3 -m pytest tests/ -q --tb=line 2>/dev/null; then
+        echo -e "${RED}Backend tests failed. Run 'python3 -m pytest tests/ -v' for details.${NC}"
+        FAILED=1
+    else
+        echo -e "${GREEN}✓ Backend tests passed${NC}"
+    fi
+else
+    echo -e "${RED}pytest not found. Install with: pip install pytest (or use project venv).${NC}"
+    FAILED=1
+fi
+
+# ============================================
 # Result
 # ============================================
 if [ $FAILED -ne 0 ]; then
