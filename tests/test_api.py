@@ -30,6 +30,7 @@ def test_projects_endpoint_requires_auth(client):
     """Test that projects endpoint requires authentication."""
     # No auth override: real get_current_user runs, no token => 401
     response = client.get("/projects")
+    # Should return 401 Unauthorized without auth token
     assert response.status_code == 401
 
 

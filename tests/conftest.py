@@ -1,4 +1,20 @@
-"""Pytest configuration and fixtures."""
+"""Pytest configuration and fixtures.
+
+Integration tests: use @pytest.mark.integration and exercise full API → service → DB flows.
+Run with: pytest tests/ -m integration
+Skip them: pytest tests/ -m "not integration"
+"""
+
+import os
+
+
+def pytest_configure(config):
+    """Register custom markers (e.g. integration)."""
+    config.addinivalue_line(
+        "markers",
+        "integration: mark test as integration (full API + DB flow, external services mocked).",
+    )
+
 
 import os
 import sys
