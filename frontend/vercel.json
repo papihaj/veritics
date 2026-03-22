@@ -3,6 +3,11 @@
     {
       "source": "/api/:path*",
       "destination": "https://pharma-diligence.onrender.com/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }
+
