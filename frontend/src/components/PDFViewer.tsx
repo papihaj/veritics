@@ -11,8 +11,12 @@ import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, X } from "lucide-react";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 
-// Set up the worker for pdf.js
-pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+// Set up the worker for pdf.js — must be same-origin so the worker can fetch
+// local API URLs without CORS errors (a CDN-hosted worker has a different origin).
+pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+  'pdfjs-dist/build/pdf.worker.min.mjs',
+  import.meta.url,
+).toString();
 
 type PdfFileSource =
   | string

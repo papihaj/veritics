@@ -173,7 +173,7 @@ All models defined in `db/schema.py`, backed by SQLite (`data/diligence.db`):
 - **Document**: id, filename, filepath, doc_type, category, upload_time, page_count, status
 - **Chunk**: id, document_id (FK→documents), project_id (FK→projects), chunk_index, chunk_type (text/table/key_finding), content, chunk_metadata (JSON), is_key_finding, chroma_id (Pinecone vector ID), embedding_model, created_at
 - **ProjectInsight**: id, project_id (FK→projects), category (clinical/regulatory/manufacturing/ip/commercial/strategic/risk/molecule), insight_type, title, content, importance (high/medium/low), extra_data (JSON), created_at, updated_at
-- **Extraction**: id, document_id, section, data (JSON), citations (JSON), extracted_at _(legacy)_
+- **Extraction**: id, document*id, section, data (JSON), citations (JSON), extracted_at *(legacy)\_
 - **Supabase `files` table** (remote): user_id, filename, s3_key
 
 ## Environment Variables
@@ -217,3 +217,28 @@ Copy `.env.template` to `.env`. All variables are read centrally in `app/core/co
 - `intelligence/llm_client.py` exports both the LLM client factory (`get_llm_client`) and all extraction prompt templates; `rag_service.py` and `pipeline.py` both import from here
 - `ProjectInsight` rows are written during background processing; the analysis endpoints return them directly when available and fall back to on-demand RAG extraction otherwise
 - **Legacy ChromaDB support**: `chroma_client.py` remains for backward compatibility but is deprecated. All new code uses `pinecone_client.py`.
+
+## gstack
+
+Use the `/browse` skill from gstack for all web browsing. Never use `mcp__claude-in-chrome__*` tools.
+
+Available skills:
+
+- `/plan-ceo-review` - CEO-level review of a plan
+- `/plan-eng-review` - Engineering review of a plan
+- `/review` - Code review
+- `/ship` - Ship a feature end-to-end
+- `/browse` - Web browsing (use this instead of any chrome MCP tools)
+- `/retro` - Retrospective
+
+## Incident Postmortems
+
+### 2026-03-12: "Vectorization failed" on PDF upload
+
+**Root cause**: `.env` used lowercase `pinecone_api_key` but `config.py` reads `PINECONE_API_KEY` (uppercase). `os.getenv()` is case-sensitive, so the API key was always `None`, causing `PineconeClient.__init__` to immediately raise `ValueError: PINECONE_API_KEY is required.`
+
+**Secondary blocker (would have surfaced after fixing #1)**: `.env` had `EMBEDDING_MODEL=all-MiniLM-L6-v2` (produces 384-dim vectors) while the Pinecone index was created with 768 dimensions. This would cause every upsert to fail with a dimension mismatch.
+
+**Fix**: Updated `.env` — `pinecone_api_key` → `PINECONE_API_KEY`, `all-MiniLM-L6-v2` → `BAAI/bge-base-en-v1.5`.
+
+**Watch out for**: All env vars in `.env` must exactly match the uppercase names in `config.py`. The embedding model set in `EMBEDDING_MODEL` must match the dimensionality of the Pinecone index (currently 768 = `BAAI/bge-base-en-v1.5`). Switching models requires recreating the index.

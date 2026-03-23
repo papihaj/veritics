@@ -17,12 +17,6 @@ from fastapi.testclient import TestClient
 from app.api.main import app
 
 
-@pytest.fixture
-def client():
-    """Test client for integration tests (uses conftest overrides: test DB, mocks)."""
-    return TestClient(app)
-
-
 @pytest.mark.integration
 def test_full_project_lifecycle(client, auth_headers, use_auth_override):
     """Create project → list → get with files → update → delete (full flow)."""

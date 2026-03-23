@@ -6,12 +6,6 @@ from fastapi.testclient import TestClient
 from app.api.main import app
 
 
-@pytest.fixture
-def client():
-    """Create test client."""
-    return TestClient(app)
-
-
 def test_health_endpoint(client):
     """Test that health endpoint returns ok status."""
     response = client.get("/health")

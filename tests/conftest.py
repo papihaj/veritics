@@ -39,6 +39,8 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from fastapi.testclient import TestClient
+
 from app.db.schema import Base
 from app.api.deps import get_db
 from app.api.main import app
@@ -127,3 +129,9 @@ def _patch_external_services():
 def auth_headers():
     """Headers with Bearer token for authenticated requests."""
     return {"Authorization": "Bearer test-token"}
+
+
+@pytest.fixture
+def client():
+    """Create test client (shared across all test modules)."""
+    return TestClient(app)
