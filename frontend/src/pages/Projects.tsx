@@ -302,6 +302,11 @@ export default function Projects() {
       navigate(`/projects/${newProject.id}`);
     } catch (error) {
       console.error("Failed to create project:", error);
+      toast({
+        title: "Failed to create project",
+        description: error instanceof Error ? error.message : "Please check that the backend is running and you are logged in.",
+        variant: "destructive",
+      });
     }
   };
 
