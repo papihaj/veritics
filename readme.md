@@ -132,6 +132,7 @@ cp .env.template .env
 
 Required:
 
+- `DATABASE_URL` - **Recommended in production** (Render Postgres). If omitted, app uses local SQLite file
 - `SUPABASE_URL` - Supabase project URL
 - `SUPABASE_SERVICE_ROLE_KEY` - Supabase service key
 - `AWS_ACCESS_KEY_ID` - AWS credentials
@@ -139,6 +140,16 @@ Required:
 - `AWS_REGION` - AWS region
 - `AWS_BUCKET_NAME` - S3 bucket name
 - `HUGGINGFACE_API_TOKEN` - HuggingFace token
+
+Frontend (Vercel):
+
+- `VITE_API_BASE_URL` - Render backend URL (example: `https://your-api.onrender.com`)
+
+### Production Note (Render)
+
+- Local and deployed environments use different databases.
+- SQLite on Render can lose data on restart/redeploy.
+- For persistent project/file data in production, set `DATABASE_URL` to Render Postgres.
 
 ## Tech Stack
 

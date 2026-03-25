@@ -15,7 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, sessionmaker
 
-from app.core.config import DB_PATH
+from app.core.config import DATABASE_URL, DB_PATH
 
 Base = declarative_base()
 
@@ -174,6 +174,21 @@ class Chunk(Base):
     project = relationship("Project")
 
 
-engine = create_engine(f"sqlite:///{DB_PATH}")
+def _build_database_url() -> str:
+    if DATABASE_URL:
+        # Render/Postgres URLs are sometimes provided as postgres://
+        if DATABASE_URL.startswith("postgres://"):
+            return DATABASE_URL.replace("postgres://", "postgresql+psycopg2://", 1)
+        return DATABASE_URL
+    return f"sqlite:///{DB_PATH}"
+
+
+DATABASE_CONN_URL = _build_database_url()
+
+engine_kwargs = {"pool_pre_ping": True}
+if DATABASE_CONN_URL.startswith("sqlite"):
+    engine_kwargs["connect_args"] = {"check_same_thread": False}
+
+engine = create_engine(DATABASE_CONN_URL, **engine_kwargs)
 Base.metadata.create_all(engine)
 SessionLocal = sessionmaker(bind=engine)

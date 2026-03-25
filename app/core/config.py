@@ -4,11 +4,16 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).parent.parent.parent
-DATA_DIR = BASE_DIR / "data"
-UPLOAD_DIR = DATA_DIR / "uploads"
-DB_PATH = DATA_DIR / "diligence.db"
-
 load_dotenv(BASE_DIR / ".env")
+
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
+UPLOAD_DIR = DATA_DIR / "uploads"
+DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "diligence.db")))
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+# Ensure local directories exist when using file-based storage.
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 # LLM Configuration
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "local")
