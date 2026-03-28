@@ -25,10 +25,22 @@ async def root():
     return {"message": "API is running"}
 
 
+@app.head("/")
+async def root_head():
+    """HEAD probe endpoint for platform health checks."""
+    return Response(status_code=200)
+
+
 @app.get("/health")
 async def health():
     """Health status endpoint."""
     return {"status": "ok"}
+
+
+@app.head("/health")
+async def health_head():
+    """HEAD health probe endpoint for platform checks."""
+    return Response(status_code=200)
 
 
 app.include_router(auth.router)

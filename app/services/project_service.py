@@ -1,4 +1,5 @@
 import logging
+import os
 from datetime import datetime, timedelta
 
 from sqlalchemy import func
@@ -11,8 +12,11 @@ from app.services.s3_service import delete_file as s3_delete
 logger = logging.getLogger(__name__)
 
 # Maximum time a file can be in "pending" or "processing" before considered stale
-# Set to None to disable stale file detection
-MAX_PROCESSING_TIME_MINUTES = None
+# Set PROCESSING_TIMEOUT_MINUTES env var to 0 to disable stale file detection.
+_processing_timeout_env = os.getenv("PROCESSING_TIMEOUT_MINUTES", "20").strip()
+MAX_PROCESSING_TIME_MINUTES = (
+    None if _processing_timeout_env in ("", "0") else int(_processing_timeout_env)
+)
 
 
 def _get_molecule_phases_batch(db: Session, project_ids: list[int]) -> dict[int, str | None]:
@@ -245,13 +249,14 @@ def get_file_status(db: Session, project_id: int, file_id: int):
     if MAX_PROCESSING_TIME_MINUTES and project_file.status in ("pending", "processing"):
         stale_threshold = datetime.utcnow() - timedelta(minutes=MAX_PROCESSING_TIME_MINUTES)
         if project_file.uploaded_at < stale_threshold:
+            previous_status = project_file.status
             logger.warning(
                 f"File {file_id} has been in '{project_file.status}' status for over "
                 f"{MAX_PROCESSING_TIME_MINUTES} minutes. Marking as failed."
             )
             project_file.status = "failed"
             project_file.error_message = (
-                f"Processing timeout: file has been in '{project_file.status}' "
+                f"Processing timeout: file has been in '{previous_status}' "
                 f"status for over {MAX_PROCESSING_TIME_MINUTES} minutes"
             )
             db.commit()
