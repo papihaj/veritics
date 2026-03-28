@@ -17,6 +17,12 @@ def upload_file(s3_key: str, file_content: bytes) -> None:
     _s3_client.put_object(Bucket=AWS_BUCKET_NAME, Key=s3_key, Body=file_content)
 
 
+def upload_fileobj(s3_key: str, file_obj: Any, content_type: str | None = None) -> None:
+    """Upload a file-like object to S3 without buffering full content in memory."""
+    extra_args = {"ContentType": content_type} if content_type else None
+    _s3_client.upload_fileobj(file_obj, AWS_BUCKET_NAME, s3_key, ExtraArgs=extra_args or {})
+
+
 def delete_file(s3_key: str) -> None:
     """Delete an object from S3."""
     _s3_client.delete_object(Bucket=AWS_BUCKET_NAME, Key=s3_key)

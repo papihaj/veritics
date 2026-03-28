@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user, get_db
+from app.extraction.tasks import process_document_async, process_insights_async
 from app.schemas import AskQuestionRequest, CommentCreate, ProjectCreate, ProjectUpdate
 from app.services import (
     benchmark_service,
@@ -14,7 +15,7 @@ from app.services import (
     project_service,
     rag_service,
 )
-from app.services.s3_service import upload_file as s3_upload
+from app.services.s3_service import upload_fileobj as s3_upload
 
 router = APIRouter()
 
@@ -126,14 +127,12 @@ async def upload_project_file(
 ):
     """Upload a file to a project and start background processing."""
     try:
-        from app.extraction.pipeline import process_document_async
-
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
 
-        file_content = await file.read()
+        await file.seek(0)
         s3_key = f"{user.id}/{project_id}/{file.filename}"
-        s3_upload(s3_key, file_content)
+        s3_upload(s3_key, file.file, content_type=file.content_type)
 
         project_file = project_service.create_project_file(db, project_id, file.filename, s3_key)
 
@@ -210,8 +209,6 @@ async def reprocess_file(
 ):
     """Clear old data and re-run the full processing pipeline for a file."""
     try:
-        from app.extraction.pipeline import process_document_async
-
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
 
@@ -238,7 +235,6 @@ async def update_file_categories(
 ):
     """Update the category tags for a project file."""
     from app.db.schema import ProjectFile
-    from app.extraction.pipeline import process_insights_async
 
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
