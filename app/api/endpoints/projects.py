@@ -1,12 +1,13 @@
 import json
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user, get_db
-from app.extraction.tasks import process_document_async, process_insights_async
+from app.core.queue import enqueue_task
+from app.extraction.queue_tasks import process_document_async, process_insights_async, extract_insights_async, extract_key_findings_async
 from app.schemas import AskQuestionRequest, CommentCreate, ProjectCreate, ProjectUpdate
 from app.services import (
     benchmark_service,
@@ -121,11 +122,10 @@ async def delete_project(
 async def upload_project_file(
     project_id: int,
     file: UploadFile,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """Upload a file to a project and start background processing."""
+    """Upload a file to a project and queue background processing."""
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
@@ -136,17 +136,33 @@ async def upload_project_file(
 
         project_file = project_service.create_project_file(db, project_id, file.filename, s3_key)
 
-        background_tasks.add_task(
-            process_document_async,
-            project_file_id=project_file["id"],
-            project_id=project_id,
-        )
+        # Enqueue task to worker instead of using BackgroundTasks
+        # This keeps the web service lightweight
+        try:
+            job_id = enqueue_task(
+                process_document_async,
+                project_file["id"],
+                project_id,
+                s3_key,
+                job_id=f"process_file_{project_file['id']}",
+                description=f"Process {file.filename} for project {project_id}"
+            )
+        except ValueError as queue_error:
+            # Redis unavailable - mark file as failed but don't crash
+            project_service.update_file_status(
+                db,
+                project_file["id"],
+                "failed",
+                error_message="Task queue unavailable - ensure REDIS_URL is configured in production"
+            )
+            import logging
+            logging.warning(f"Could not enqueue task: {queue_error}")
 
         return {
             "id": project_file["id"],
             "filename": project_file["filename"],
             "status": "pending",
-            "message": "File uploaded, processing started",
+            "message": "File uploaded, processing queued",
         }
     except HTTPException:
         raise
@@ -228,7 +244,6 @@ async def reprocess_file(
 async def update_file_categories(
     project_id: int,
     file_id: int,
-    background_tasks: BackgroundTasks,
     categories: list[str] = Body(...),
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
@@ -258,7 +273,7 @@ async def update_file_categories(
 
         project_file.categories = categories
 
-        # If file is already processed and has categories, kick off insights extraction
+        # If file is already processed and has categories, queue insights extraction
         will_extract = (
             categories and project_file.status == "completed" and project_file.document_id
         )
@@ -268,11 +283,20 @@ async def update_file_categories(
         db.commit()
 
         if will_extract:
-            background_tasks.add_task(
-                process_insights_async,
-                project_file_id=project_file.id,
-                project_id=project_id,
-            )
+            try:
+                enqueue_task(
+                    process_insights_async,
+                    project_file.id,
+                    project_id,
+                    job_id=f"insights_file_{file_id}",
+                    description=f"Extract insights for file {file_id}"
+                )
+            except ValueError as queue_error:
+                # Redis unavailable - revert status update
+                project_file.status = "completed"
+                db.commit()
+                import logging
+                logging.warning(f"Could not enqueue insights task: {queue_error}")
 
         return {
             "file_id": file_id,

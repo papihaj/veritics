@@ -25,3 +25,5 @@ supabase
 sentence-transformers>=2.2.0
 pypdf>=4.0.0
 pinecone>=5.0.0
+redis>=5.0.0
+rq>=1.15.0

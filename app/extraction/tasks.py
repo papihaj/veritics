@@ -26,7 +26,13 @@ def process_document_async(project_file_id: int, project_id: int):
         project_file_id,
         project_id,
     )
+    db = SessionLocal()
     try:
+        project_file = db.query(ProjectFile).filter(ProjectFile.id == project_file_id).first()
+        if project_file and project_file.status == "pending":
+            project_file.status = "processing"
+            db.commit()
+
         from app.extraction.pipeline import process_document_async as _process_document_async
 
         return _process_document_async(project_file_id=project_file_id, project_id=project_id)
@@ -39,6 +45,8 @@ def process_document_async(project_file_id: int, project_id: int):
         )
         _mark_file_failed(project_file_id, f"Background task failed before pipeline start: {e}")
         return {"success": False, "error": str(e)}
+    finally:
+        db.close()
 
 
 def process_insights_async(project_file_id: int, project_id: int):

@@ -10,10 +10,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import boto3
-from docling.document_converter import DocumentConverter
 from dotenv import load_dotenv
 from pypdf import PdfReader
 
@@ -21,7 +20,6 @@ from app.core.config import ALLOW_UNVERIFIED_COMPETITIVE_SOURCES, CREDIBLE_SOURC
 from app.db.schema import Chunk, Document, ProjectFile, ProjectInsight, SessionLocal
 from app.extraction.chunk.chunker import DocumentChunker
 from app.extraction.document_builder import DocumentBuilder
-from app.extraction.vectorizer import Vectorizer, get_vectorizer, prepare_chunk_for_embedding
 from app.intelligence.grounding import (
     build_chunk_lookup,
     filter_grounded_items,
@@ -41,8 +39,11 @@ from app.intelligence.llm_client import (
     build_context_from_chunks,
     get_llm_client,
 )
-from app.intelligence.reranker import get_reranker
-from app.models.pinecone_client import PineconeClient
+
+if TYPE_CHECKING:
+    from docling.document_converter import DocumentConverter
+    from app.extraction.vectorizer import Vectorizer
+    from app.models.pinecone_client import PineconeClient
 
 # Configure logging for pipeline
 logger = logging.getLogger(__name__)
@@ -137,15 +138,19 @@ class DocumentProcessor:
         self.chroma_client = None  # Lazy load
         self.converter = None  # Lazy load
 
-    def _get_vectorizer(self) -> Vectorizer:
+    def _get_vectorizer(self) -> "Vectorizer":
         """Lazy load vectorizer using thread-safe singleton."""
         if self.vectorizer is None:
+            from app.extraction.vectorizer import get_vectorizer
+
             self.vectorizer = get_vectorizer()
         return self.vectorizer
 
-    def _get_vector_client(self) -> PineconeClient:
+    def _get_vector_client(self) -> "PineconeClient":
         """Lazy load Pinecone vector database client."""
         if self.chroma_client is None:
+            from app.models.pinecone_client import PineconeClient
+
             self.chroma_client = PineconeClient()
         return self.chroma_client
 
@@ -155,13 +160,13 @@ class DocumentProcessor:
             self._llm_client = get_llm_client()
         return self._llm_client
 
-    def _get_converter(self) -> DocumentConverter:
+    def _get_converter(self) -> "DocumentConverter":
         """Lazy load Docling converter."""
         if self.converter is None:
             from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
             from docling.datamodel.base_models import InputFormat
             from docling.datamodel.pipeline_options import PdfPipelineOptions
-            from docling.document_converter import PdfFormatOption
+            from docling.document_converter import DocumentConverter, PdfFormatOption
 
             pipeline_options = PdfPipelineOptions(
                 do_ocr=True,
@@ -376,6 +381,8 @@ class DocumentProcessor:
                 return 0
 
             # Generate embeddings in batch
+            from app.extraction.vectorizer import prepare_chunk_for_embedding
+
             texts = [prepare_chunk_for_embedding(chunk) for chunk in all_chunks]
             embeddings = vectorizer.embed_batch(texts, batch_size=32, show_progress=False)
 
@@ -564,6 +571,10 @@ class DocumentProcessor:
         insights_count = dict.fromkeys(categories_to_extract, 0)
 
         def _run_category(category: str, config: dict[str, Any]) -> list[dict[str, Any]]:
+            from app.extraction.vectorizer import get_vectorizer
+            from app.intelligence.reranker import get_reranker
+            from app.models.pinecone_client import PineconeClient
+
             vectorizer = get_vectorizer()
             chroma_client = PineconeClient()
             llm = get_llm_client()
@@ -901,6 +912,7 @@ class DocumentProcessor:
             Number of key findings extracted and stored
         """
         import json
+        from app.intelligence.reranker import get_reranker
 
         db = SessionLocal()
         llm = self._get_llm_client()
