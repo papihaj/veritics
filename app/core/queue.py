@@ -9,12 +9,11 @@ import logging
 import os
 from typing import Any, Optional
 from redis import Redis, ConnectionPool
-from rq import Queue
 
 logger = logging.getLogger(__name__)
 
 
-def get_queue() -> Queue:
+def get_queue() -> Any:
     """
     Get or create the default RQ queue.
     
@@ -32,6 +31,16 @@ def get_queue() -> Queue:
             "REDIS_URL environment variable not set. "
             "Set to your Upstash Redis URL: rediss://default:<password>@<host>:<port>"
         )
+
+    # RQ imports unix fork-based scheduler modules on import in some versions.
+    # On Windows local dev, fall back to FastAPI BackgroundTasks instead.
+    if os.name == "nt":
+        raise ValueError(
+            "Redis queueing via RQ is not enabled on Windows in this environment. "
+            "Use local BackgroundTasks fallback for development."
+        )
+
+    from rq import Queue
     
     try:
         pool = ConnectionPool.from_url(redis_url, decode_responses=True)
