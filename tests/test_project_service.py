@@ -103,7 +103,7 @@ def mock_externals():
     mock_pinecone.delete_namespace = MagicMock()
     with (
         patch("app.services.project_service.s3_delete", MagicMock()),
-        patch("app.services.project_service.get_pinecone_client", return_value=mock_pinecone),
+        patch("app.services.project_service.get_chroma_client", return_value=mock_pinecone),
     ):
         yield
 

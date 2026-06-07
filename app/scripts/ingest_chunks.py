@@ -11,10 +11,10 @@ from typing import Any
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from app.core.config import EMBEDDING_MODEL, PINECONE_INDEX_NAME
+from app.core.config import EMBEDDING_MODEL
 from app.db.schema import Chunk, SessionLocal
 from app.extraction.vectorizer import Vectorizer, prepare_chunk_for_embedding
-from app.models.pinecone_client import PineconeClient
+from app.models.chroma_client import get_chroma_client
 
 
 def load_chunks_from_json(json_path: str) -> dict[str, Any]:
@@ -112,8 +112,8 @@ def ingest_chunks(json_path: str, project_id: int, document_id: int = None) -> d
     print("Initializing vectorizer...")
     vectorizer = Vectorizer()
 
-    print("Initializing Pinecone client...")
-    chroma_client = PineconeClient()
+    print("Initializing ChromaDB client...")
+    chroma_client = get_chroma_client()
 
     # Initialize database session
     db = SessionLocal()
@@ -207,9 +207,8 @@ def ingest_chunks(json_path: str, project_id: int, document_id: int = None) -> d
         "key_finding_chunks": sum(1 for c in all_chunks if c["chunk_type"] == "key_finding"),
         "source": source,
         "embedding_model": EMBEDDING_MODEL,
-        "pinecone_index": PINECONE_INDEX_NAME,
+        "vector_store": "chromadb",
         "namespace": f"project_{project_id}",
-        "namespace_count": chroma_client.count(namespace=f"project_{project_id}"),
         "total_vectors": chroma_client.count(),
     }
 
@@ -219,10 +218,9 @@ def ingest_chunks(json_path: str, project_id: int, document_id: int = None) -> d
     print(f"  - Table chunks: {stats['table_chunks']}")
     print(f"  - Key finding chunks: {stats['key_finding_chunks']}")
     print(f"Embedding model: {stats['embedding_model']}")
-    print(f"Pinecone index: {stats['pinecone_index']}")
-    print(f"Namespace: {stats['namespace']}")
-    print(f"Vectors in namespace: {stats['namespace_count']}")
-    print(f"Total vectors in index: {stats['total_vectors']}")
+    print(f"Vector store: {stats['vector_store']}")
+    print(f"Namespace (project scope): {stats['namespace']}")
+    print(f"Total vectors: {stats['total_vectors']}")
 
     return stats
 

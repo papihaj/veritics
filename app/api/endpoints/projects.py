@@ -131,8 +131,10 @@ async def upload_project_file(
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
 
+        from pathlib import Path as _Path
+        safe_name = _Path(file.filename).name
         file_content = await file.read()
-        s3_key = f"{user.id}/{project_id}/{file.filename}"
+        s3_key = f"{user.id}/{project_id}/{safe_name}"
         s3_upload(s3_key, file_content)
 
         project_file = project_service.create_project_file(db, project_id, file.filename, s3_key)
@@ -359,43 +361,27 @@ async def get_file_signed_url(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """Get a signed URL to view/download a project file."""
-    from app.services.s3_service import generate_signed_url
-
+    """Return a local URL that streams the file through the API."""
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
 
-        file_info = project_service.get_file_status(db, project_id, file_id)
-        if not file_info:
-            raise HTTPException(status_code=404, detail="File not found")
-
-        # Get the s3_key from the project file
         from app.db.schema import ProjectFile
 
         project_file = (
             db.query(ProjectFile)
-            .filter(
-                ProjectFile.id == file_id,
-                ProjectFile.project_id == project_id,
-            )
+            .filter(ProjectFile.id == file_id, ProjectFile.project_id == project_id)
             .first()
         )
-
         if not project_file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        signed_url = generate_signed_url(project_file.s3_key)
-
-        return {
-            "url": signed_url,
-            "filename": project_file.filename,
-            "expires_in": 3600,
-        }
+        url = f"/api/projects/{project_id}/source-file?filename={project_file.filename}"
+        return {"url": url, "filename": project_file.filename, "expires_in": 3600}
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to generate signed URL: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to generate URL: {str(e)}")
 
 
 @router.get("/projects/{project_id}/source-url")
@@ -405,39 +391,27 @@ async def get_source_url_by_filename(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """Get a signed URL for a source file by filename."""
+    """Return a local URL that streams the file through the API."""
     from app.db.schema import ProjectFile
-    from app.services.s3_service import generate_signed_url
 
     try:
         if not project_service.verify_project_ownership(db, project_id, user.id):
             raise HTTPException(status_code=404, detail="Project not found")
 
-        # Find file by filename in this project
         project_file = (
             db.query(ProjectFile)
-            .filter(
-                ProjectFile.project_id == project_id,
-                ProjectFile.filename == filename,
-            )
+            .filter(ProjectFile.project_id == project_id, ProjectFile.filename == filename)
             .first()
         )
-
         if not project_file:
             raise HTTPException(status_code=404, detail="File not found")
 
-        signed_url = generate_signed_url(project_file.s3_key)
-
-        return {
-            "url": signed_url,
-            "filename": project_file.filename,
-            "file_id": project_file.id,
-            "expires_in": 3600,
-        }
+        url = f"/api/projects/{project_id}/source-file?filename={filename}"
+        return {"url": url, "filename": project_file.filename, "file_id": project_file.id, "expires_in": 3600}
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to generate signed URL: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to generate URL: {str(e)}")
 
 
 @router.get("/projects/{project_id}/source-file")

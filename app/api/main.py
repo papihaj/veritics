@@ -1,14 +1,23 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.endpoints import auth, files, projects
+from app.core.config import UPLOAD_DIR
 
-# Reduce noise from httpx (Supabase auth requests)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-app = FastAPI(title="Diligence Blank API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    from app.core.demo_seed import seed_demo_data
+    seed_demo_data()
+    yield
+
+
+app = FastAPI(title="Veritics API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -18,16 +27,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Ensure local upload directory exists
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
 
 @app.get("/")
 async def root():
-    """Root endpoint."""
     return {"message": "API is running"}
 
 
 @app.get("/health")
 async def health():
-    """Health status endpoint."""
     return {"status": "ok"}
 
 

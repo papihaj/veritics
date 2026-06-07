@@ -12,7 +12,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import boto3
 from docling.document_converter import DocumentConverter
 from dotenv import load_dotenv
 from pypdf import PdfReader
@@ -42,7 +41,7 @@ from app.intelligence.llm_client import (
     get_llm_client,
 )
 from app.intelligence.reranker import get_reranker
-from app.models.pinecone_client import PineconeClient
+from app.models.chroma_client import get_chroma_client
 
 # Configure logging for pipeline
 logger = logging.getLogger(__name__)
@@ -126,13 +125,6 @@ class DocumentProcessor:
     """
 
     def __init__(self):
-        self.s3_client = boto3.client(
-            "s3",
-            aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-            aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
-            region_name=os.getenv("AWS_REGION"),
-        )
-        self.bucket_name = os.getenv("AWS_BUCKET_NAME")
         self.vectorizer = None  # Lazy load
         self.chroma_client = None  # Lazy load
         self.converter = None  # Lazy load
@@ -143,10 +135,10 @@ class DocumentProcessor:
             self.vectorizer = get_vectorizer()
         return self.vectorizer
 
-    def _get_vector_client(self) -> PineconeClient:
-        """Lazy load Pinecone vector database client."""
+    def _get_vector_client(self):
+        """Lazy load ChromaDB vector database client."""
         if self.chroma_client is None:
-            self.chroma_client = PineconeClient()
+            self.chroma_client = get_chroma_client()
         return self.chroma_client
 
     def _get_llm_client(self):
@@ -192,12 +184,17 @@ class DocumentProcessor:
             db.commit()
 
     def download_from_s3(self, s3_key: str, local_path: str) -> bool:
-        """Download a file from S3 to a local path."""
+        """Copy a locally-stored file to a temp path for processing."""
+        import shutil
+
+        from app.core.config import UPLOAD_DIR
+
+        src = UPLOAD_DIR / s3_key
         try:
-            self.s3_client.download_file(self.bucket_name, s3_key, local_path)
+            shutil.copy(str(src), local_path)
             return True
         except Exception as e:
-            logger.error(f"Error downloading from S3: {e}")
+            logger.error(f"Error copying local file {src}: {e}")
             return False
 
     def parse_document(self, file_path: str) -> dict[str, Any]:
@@ -565,7 +562,7 @@ class DocumentProcessor:
 
         def _run_category(category: str, config: dict[str, Any]) -> list[dict[str, Any]]:
             vectorizer = get_vectorizer()
-            chroma_client = PineconeClient()
+            chroma_client = get_chroma_client()
             llm = get_llm_client()
 
             relevant_chunks: list[dict[str, Any]] = []

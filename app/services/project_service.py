@@ -5,7 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.schema import Chunk, Comment, Document, Project, ProjectFile, ProjectInsight
-from app.models.pinecone_client import get_pinecone_client
+from app.models.chroma_client import get_chroma_client
 from app.services.s3_service import delete_file as s3_delete
 
 logger = logging.getLogger(__name__)
@@ -324,7 +324,7 @@ def delete_project_file(db: Session, project_id: int, file_id: int):
             chunks = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).all()
             chroma_ids = [c.chroma_id for c in chunks if c.chroma_id]
             if chroma_ids:
-                chroma = get_pinecone_client()
+                chroma = get_chroma_client()
                 # Batch deletes (Pinecone can handle larger batches than ChromaDB)
                 for i in range(0, len(chroma_ids), 1000):
                     chroma.delete_chunks(
@@ -361,7 +361,7 @@ def reset_file_for_reprocess(db: Session, project_id: int, file_id: int) -> bool
             chunks = db.query(Chunk).filter(Chunk.document_id == project_file.document_id).all()
             chroma_ids = [c.chroma_id for c in chunks if c.chroma_id]
             if chroma_ids:
-                chroma = get_pinecone_client()
+                chroma = get_chroma_client()
                 for i in range(0, len(chroma_ids), 1000):
                     chroma.delete_chunks(
                         chroma_ids[i : i + 1000], namespace=f"project_{project_id}"
@@ -405,13 +405,13 @@ def delete_project(db: Session, project_id: int, user_id: str):
     for pf in project_files:
         delete_project_file(db, project_id, pf.id)
 
-    # Efficiently delete entire namespace from Pinecone (cleanup any remaining vectors)
+    # Delete entire namespace from ChromaDB (cleanup any remaining vectors)
     try:
-        pinecone = get_pinecone_client()
-        pinecone.delete_namespace(f"project_{project_id}")
-        logger.info(f"Deleted Pinecone namespace for project {project_id}")
+        chroma = get_chroma_client()
+        chroma.delete_namespace(f"project_{project_id}")
+        logger.info(f"Deleted ChromaDB namespace for project {project_id}")
     except Exception as e:
-        logger.warning(f"Failed to delete Pinecone namespace: {e}")
+        logger.warning(f"Failed to delete ChromaDB namespace: {e}")
 
     # Delete all project insights
     db.query(ProjectInsight).filter(ProjectInsight.project_id == project_id).delete()

@@ -52,14 +52,23 @@ function getRelativeTime(dateString: string): string {
 
 // Status badge component
 function StatusBadge({ status }: { status: "active" | "review" | "completed" }) {
+  if (status === "active") {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border bg-green-100 text-green-700 border-green-200">
+        <span className="relative flex h-2 w-2">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500" />
+        </span>
+        ACTIVE
+      </span>
+    );
+  }
+
   const styles = {
-    active: "bg-green-100 text-green-700 border-green-200",
     review: "bg-amber-100 text-amber-700 border-amber-200",
     completed: "bg-slate-100 text-slate-600 border-slate-200",
   };
-
   const labels = {
-    active: "ACTIVE",
     review: "REVIEW",
     completed: "COMPLETED",
   };
@@ -144,56 +153,61 @@ function ProjectCard({
 
   return (
     <div
-      className="bg-white rounded-2xl border border-slate-200 p-6 cursor-pointer transition-all hover:shadow-lg hover:border-slate-300 relative group"
+      className="bg-white rounded-2xl border border-slate-200 cursor-pointer transition-all hover:shadow-lg hover:border-slate-300 relative group overflow-hidden"
       onClick={onClick}
     >
-      {/* Delete button - appears on hover */}
-      <button
-        onClick={handleDelete}
-        disabled={isDeleting}
-        className="absolute top-4 right-4 p-2 rounded-lg bg-red-50 text-red-600 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-100 disabled:opacity-50"
-        title="Delete project"
-      >
-        {isDeleting ? (
-          <Loader2 className="w-4 h-4 animate-spin" />
-        ) : (
-          <Trash2 className="w-4 h-4" />
-        )}
-      </button>
+      {/* Gradient top accent stripe */}
+      <div className="h-1 w-full bg-gradient-to-r from-indigo-500 via-violet-500 to-purple-500" />
 
-      {/* Header: Name + Status */}
-      <div className="flex items-start justify-between mb-3 pr-10">
-        <h3 className="text-xl font-bold text-slate-900 tracking-tight">{project.name}</h3>
-        <StatusBadge status={status} />
-      </div>
+      <div className="p-6">
+        {/* Delete button - appears on hover */}
+        <button
+          onClick={handleDelete}
+          disabled={isDeleting}
+          className="absolute top-5 right-4 p-2 rounded-lg bg-red-50 text-red-600 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-100 disabled:opacity-50"
+          title="Delete project"
+        >
+          {isDeleting ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Trash2 className="w-4 h-4" />
+          )}
+        </button>
 
-      {/* Description */}
-      {project.description && (
-        <p className="text-slate-600 text-sm mb-5 line-clamp-2">
-          {project.description}
-        </p>
-      )}
-
-      {/* Phase Badge - from molecule data or fall back to document count */}
-      <div className="mb-4">
-        <PhaseBadge phase={project.phase || (project.file_count > 0 ? `${project.file_count} ${project.file_count === 1 ? "Document" : "Documents"}` : null)} />
-      </div>
-
-      {/* Team Members */}
-      {project.team_members && project.team_members.length > 0 && (
-        <TeamAvatars members={project.team_members} />
-      )}
-
-      {/* Divider */}
-      <div className="border-t border-slate-100 my-4" />
-
-      {/* Footer: Updated time + Arrow */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-slate-500">
-          <Clock className="w-4 h-4" />
-          <span className="text-sm">{getRelativeTime(lastUpdated)}</span>
+        {/* Header: Name + Status */}
+        <div className="flex items-start justify-between mb-3 pr-10">
+          <h3 className="text-xl font-bold text-slate-900 tracking-tight">{project.name}</h3>
+          <StatusBadge status={status} />
         </div>
-        <ArrowRight className="w-5 h-5 text-slate-400" />
+
+        {/* Description */}
+        {project.description && (
+          <p className="text-slate-600 text-sm mb-5 line-clamp-2">
+            {project.description}
+          </p>
+        )}
+
+        {/* Phase Badge - from molecule data or fall back to document count */}
+        <div className="mb-4">
+          <PhaseBadge phase={project.phase || (project.file_count > 0 ? `${project.file_count} ${project.file_count === 1 ? "Document" : "Documents"}` : null)} />
+        </div>
+
+        {/* Team Members */}
+        {project.team_members && project.team_members.length > 0 && (
+          <TeamAvatars members={project.team_members} />
+        )}
+
+        {/* Divider */}
+        <div className="border-t border-slate-100 my-4" />
+
+        {/* Footer: Updated time + Arrow */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-slate-500">
+            <Clock className="w-4 h-4" />
+            <span className="text-sm">{getRelativeTime(lastUpdated)}</span>
+          </div>
+          <ArrowRight className="w-5 h-5 text-slate-400" />
+        </div>
       </div>
     </div>
   );
@@ -348,6 +362,29 @@ export default function Projects() {
             molecule analysis, asset documentation, and decision support tools.
           </p>
         </div>
+
+        {/* Stats banner */}
+        {!isLoading && projects.length > 0 && (
+          <div className="max-w-7xl mx-auto mb-8">
+            <div className="flex items-center gap-6 px-5 py-3 rounded-xl bg-white border border-slate-200 shadow-sm w-fit">
+              <div className="flex items-center gap-2 text-sm">
+                <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+                <span className="font-semibold text-slate-900">{projects.filter(p => (p.status || "active") === "active").length}</span>
+                <span className="text-slate-500">Active {projects.filter(p => (p.status || "active") === "active").length === 1 ? "Project" : "Projects"}</span>
+              </div>
+              <div className="w-px h-4 bg-slate-200" />
+              <div className="flex items-center gap-2 text-sm">
+                <span className="font-semibold text-slate-900">{projects.reduce((sum, p) => sum + (p.file_count || 0), 0)}</span>
+                <span className="text-slate-500">{projects.reduce((sum, p) => sum + (p.file_count || 0), 0) === 1 ? "Document" : "Documents"}</span>
+              </div>
+              <div className="w-px h-4 bg-slate-200" />
+              <div className="flex items-center gap-2 text-sm">
+                <span className="font-semibold text-indigo-700">AI</span>
+                <span className="text-slate-500">Analysis Ready</span>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Projects Grid or Empty State */}
         <div className="max-w-7xl mx-auto">

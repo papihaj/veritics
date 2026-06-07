@@ -1,9 +1,9 @@
 """Integration tests for the document processing pipeline.
 
 Tests process_document_async end-to-end with all external dependencies mocked:
-- S3 (boto3)
+- Local file storage (shutil.copy)
 - Docling DocumentConverter
-- Pinecone vector DB
+- ChromaDB vector DB
 - Embedding vectorizer
 - LLM client
 
@@ -12,7 +12,6 @@ Verifies that the pipeline updates ProjectFile status correctly.
 Run with: pytest tests/test_pipeline.py -m integration -v
 """
 
-import os
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -23,20 +22,9 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.schema import Base, Project, ProjectFile
 
-# ── Save a direct reference to the real function BEFORE conftest patches it ──
-#
-# conftest.py's autouse fixture replaces app.extraction.pipeline.process_document_async
-# with a MagicMock during each test.  Importing the symbol here (at collection
-# time, before any fixture runs) gives us a reference to the original callable
-# that won't be affected by the later patch.
+# Save a direct reference to the real function BEFORE conftest patches it.
 from app.extraction.pipeline import process_document_async as _real_process_document_async
 
-
-# ── Shared file-based SQLite fixture ─────────────────────────────────────────
-#
-# SQLite :memory: creates a separate DB per connection, so multiple sessions
-# opened by the pipeline can't see each other's data.  A temp file lets every
-# session created by the same sessionmaker share state.
 
 @pytest.fixture
 def pipeline_db(tmp_path):
@@ -61,7 +49,7 @@ def seeded_pipeline_db(pipeline_db):
     project_file = ProjectFile(
         project_id=project.id,
         filename="test_drug.pdf",
-        s3_key="user-1/test_drug.pdf",
+        s3_key="user-1/1/test_drug.pdf",
         status="pending",
     )
     session.add(project_file)
@@ -70,9 +58,6 @@ def seeded_pipeline_db(pipeline_db):
     project_id = project.id
     session.close()
     return pipeline_db, project_id, file_id
-
-
-# ── Mock helpers ──────────────────────────────────────────────────────────────
 
 
 def _make_mock_docling_result():
@@ -102,9 +87,9 @@ def _make_mock_vectorizer():
     return mock
 
 
-def _make_mock_pinecone():
+def _make_mock_chroma():
     mock = MagicMock()
-    mock.upsert_chunks.return_value = None
+    mock.add_chunks.return_value = None
     mock.delete_namespace.return_value = None
     return mock
 
@@ -121,32 +106,22 @@ def _make_mock_llm():
     return mock
 
 
-# ── Integration tests ─────────────────────────────────────────────────────────
-
-
 @pytest.mark.integration
-def test_process_document_async_updates_file_status(seeded_pipeline_db):
+def test_process_document_async_updates_file_status(seeded_pipeline_db, tmp_path):
     """Pipeline transitions status away from 'pending' (all externals mocked)."""
     Session, project_id, file_id = seeded_pipeline_db
 
-    def fake_s3_download(bucket, key, path):
-        Path(path).write_bytes(b"%PDF-1.4 fake pdf content for testing")
+    def fake_local_copy(src, dst):
+        Path(dst).write_bytes(b"%PDF-1.4 fake pdf content for testing")
 
     with (
-        # Patch SessionLocal to use the shared file-based test DB
         patch("app.extraction.pipeline.SessionLocal", Session),
-        patch(
-            "boto3.client",
-            return_value=MagicMock(
-                download_file=fake_s3_download,
-                get_object=MagicMock(return_value={"Body": MagicMock(read=lambda: b"fake")}),
-            ),
-        ),
+        patch("shutil.copy", side_effect=fake_local_copy),
         patch(
             "app.extraction.pipeline.DocumentConverter",
             return_value=MagicMock(convert=MagicMock(return_value=_make_mock_docling_result())),
         ),
-        patch("app.extraction.pipeline.PineconeClient", return_value=_make_mock_pinecone()),
+        patch("app.extraction.pipeline.get_chroma_client", return_value=_make_mock_chroma()),
         patch("app.extraction.pipeline.get_vectorizer", return_value=_make_mock_vectorizer()),
         patch("app.extraction.pipeline.get_llm_client", return_value=_make_mock_llm()),
         patch("app.extraction.pipeline.get_reranker", return_value=MagicMock()),
@@ -162,19 +137,14 @@ def test_process_document_async_updates_file_status(seeded_pipeline_db):
 
 
 @pytest.mark.integration
-def test_process_document_async_sets_failed_on_s3_exception(seeded_pipeline_db):
-    """When S3 download raises, pipeline marks the file as 'failed'."""
+def test_process_document_async_sets_failed_on_copy_exception(seeded_pipeline_db):
+    """When local file copy raises, pipeline marks the file as 'failed'."""
     Session, project_id, file_id = seeded_pipeline_db
 
     with (
         patch("app.extraction.pipeline.SessionLocal", Session),
-        patch(
-            "boto3.client",
-            return_value=MagicMock(
-                download_file=MagicMock(side_effect=Exception("S3 not reachable"))
-            ),
-        ),
-        patch("app.extraction.pipeline.PineconeClient", return_value=_make_mock_pinecone()),
+        patch("shutil.copy", side_effect=Exception("File not found")),
+        patch("app.extraction.pipeline.get_chroma_client", return_value=_make_mock_chroma()),
         patch("app.extraction.pipeline.get_vectorizer", return_value=_make_mock_vectorizer()),
         patch("app.extraction.pipeline.get_llm_client", return_value=_make_mock_llm()),
     ):

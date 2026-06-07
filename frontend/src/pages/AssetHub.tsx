@@ -640,10 +640,10 @@ function buildCategoryData(
 
   // Show ALL categories, but only populate data for tagged ones
   const categoriesToShow = [
-    "Manufacturing (CMC)",
     "Regulatory",
     "Clinical",
     "Commercial",
+    "Manufacturing (CMC)",
     "Intellectual Property",
     "Competitive Analysis",
   ];
@@ -797,7 +797,7 @@ export default function AssetHub() {
 
   // Track which sections are expanded (first one expanded by default)
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
-    new Set(["Manufacturing (CMC)"])
+    new Set(["Regulatory"])
   );
 
   // PDF Viewer state

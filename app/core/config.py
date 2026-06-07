@@ -1,4 +1,6 @@
+import logging
 import os
+import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -10,24 +12,27 @@ DB_PATH = DATA_DIR / "diligence.db"
 
 load_dotenv(BASE_DIR / ".env")
 
+# Auth
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY:
+    SECRET_KEY = secrets.token_hex(32)
+    logging.getLogger(__name__).warning(
+        "SECRET_KEY not set — using a random key. Tokens will expire on server restart. "
+        "Set SECRET_KEY in .env for persistence."
+    )
+
 # LLM Configuration
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "local")
-LLM_MODEL = os.getenv("LLM_MODEL", "llama3.1")
+LLM_MODEL = os.getenv("LLM_MODEL", "llama3.2")
 
 # Embedding Configuration
 EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "huggingface")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5")
 EMBEDDING_DIMENSION = 768
 
-# Chroma Configuration (legacy - being replaced by Pinecone)
+# ChromaDB (local vector store)
 CHROMA_DIR = DATA_DIR / "chroma"
 CHROMA_COLLECTION_NAME = os.getenv("CHROMA_COLLECTION_NAME", "pharma_chunks_bge")
-
-# Pinecone Configuration
-PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
-PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME", "pharma-chunks")
-PINECONE_CLOUD = os.getenv("PINECONE_CLOUD", "aws")
-PINECONE_REGION = os.getenv("PINECONE_REGION", "us-east-1")
 
 # Source credibility configuration (for competitive/market analysis)
 DEFAULT_CREDIBLE_SOURCES = [
@@ -55,13 +60,3 @@ CREDIBLE_SOURCES = [
 ALLOW_UNVERIFIED_COMPETITIVE_SOURCES = (
     os.getenv("ALLOW_UNVERIFIED_COMPETITIVE_SOURCES", "false").lower() == "true"
 )
-
-# AWS S3 Configuration
-AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-AWS_REGION = os.getenv("AWS_REGION")
-AWS_BUCKET_NAME = os.getenv("AWS_BUCKET_NAME")
-
-# Supabase Configuration
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")

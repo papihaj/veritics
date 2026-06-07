@@ -1,150 +1,195 @@
-# Diligence Pharma
+# Veritics
 
-AI-powered biotech diligence platform (prototype stage).
+AI-powered biotech diligence platform. Upload PDFs and get structured extraction of molecule data, clinical highlights, risks, and key findings — runs entirely on your machine, no cloud accounts required.
 
-## Quick Start
+## Prerequisites
 
-Run all servers in **separate terminals**:
+| Tool | Version | Install |
+|------|---------|---------|
+| Python | 3.11+ | [python.org](https://www.python.org/downloads/) |
+| Node.js | 18+ | [nodejs.org](https://nodejs.org/) |
+| Ollama | latest | [ollama.com](https://ollama.com) |
+
+## Setup
+
+### 1. Clone the repo
 
 ```bash
-# Terminal 1 - Ollama (LLM server)
-# ollama serve
-# Runs on http://localhost:11434
-# First time? Run: ollama pull llama3.1
-
-# Terminal 2 - Backend (from project root)
-source venv/bin/activate
-uvicorn app.api.main:app --reload
-# Runs on http://localhost:8000
-
-# Terminal 3 - Frontend
-cd frontend
-npm run dev
-# Runs on http://localhost:8080
+git clone https://github.com/YOUR_USERNAME/pharma-diligence-2.git
+cd pharma-diligence-2
 ```
 
-Open http://localhost:8080 in your browser.
+### 2. Pull the LLM model (one-time, ~2 GB download)
 
-> **Note**: Ollama is required when `LLM_PROVIDER=local` (default). Alternatively, set `LLM_PROVIDER=huggingface` in `.env` to use HuggingFace Inference API instead (no local LLM server needed).
-
-## Project Structure
-
-```
-pharma-diligence/
-├── app/                  # Backend (FastAPI)
-│   ├── api/main.py       # All API routes
-│   ├── intelligence/     # LLM-related code (placeholder)
-│   ├── models/           # ML / vector models (placeholder)
-│   ├── db/               # Database schema
-│   └── config.py         # Config
-├── frontend/             # React app (Vite + TypeScript)
-│   ├── src/
-│   │   ├── pages/        # Route pages
-│   │   ├── components/   # UI components
-│   │   ├── hooks/        # Custom hooks
-│   │   ├── lib/api.ts    # API client
-│   │   └── context/      # Auth context
-│   └── package.json
-├── data/                 # Local data (gitignored)
-├── requirements.txt      # Python dependencies
-└── .env                  # Environment variables
+```bash
+ollama pull llama3.2
 ```
 
-## Backend Setup (FastAPI)
+### 3. Start Ollama
 
-### 1. Create virtual environment
+Open a terminal and leave it running:
+
+```bash
+ollama serve
+```
+
+### 4. Set up the backend
+
+In a new terminal, from the project root:
 
 ```bash
 python3 -m venv venv
-source venv/bin/activate   # Mac/Linux
-# venv\Scripts\activate    # Windows
-```
 
-### 2. Install dependencies
+# macOS/Linux:
+source venv/bin/activate
+# Windows:
+# venv\Scripts\activate
 
-```bash
-pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-### 3. Run the server
-
-```bash
+cp .env.template .env
 uvicorn app.api.main:app --reload
 ```
 
-### 4. Verify
+The API will be running at **http://localhost:8000**
 
-Visit http://localhost:8000/health - should return `{"status":"ok"}`
+> **First run note:** Installing `docling` pulls several ML models (~1–2 GB total). This happens once during `pip install` or on first use. Subsequent starts are fast.
 
-## Frontend Setup (React)
+### 5. Set up the frontend
 
-### 1. Install dependencies
+In a new terminal:
 
 ```bash
 cd frontend
 npm install
-```
-
-### 2. Run dev server
-
-```bash
 npm run dev
 ```
 
-### 3. Verify
+The app will be running at **http://localhost:8080**
 
-Visit http://localhost:8080
+---
 
-## API Endpoints
+Open **http://localhost:8080**, create an account, and start uploading PDFs.
 
-### Auth
+> **First document note:** The first PDF you process will be slower (~1–2 min) as embedding models are downloaded and cached locally. After that, processing is much faster.
 
-- `POST /signup` - Create account
-- `POST /login` - Login, returns JWT token
-
-### Files
-
-- `POST /upload` - Upload file to S3 (requires auth)
-- `GET /files` - List user's files (requires auth)
-
-### Diligence Data (placeholders)
-
-- `GET /projects` - List projects
-- `GET /projects/{id}/key_findings` - Key insights
-- `GET /projects/{id}/risks` - Risk analysis
-- `GET /projects/{id}/molecule` - Molecule data
-- `GET /projects/{id}/clinical_highlights` - Clinical data
-- `GET /projects/{id}/strategic_highlights` - Strategic analysis
-- `GET /projects/{id}/market_potential` - Market analysis
-- `GET /projects/{id}/assets` - Asset hub sections
-- `GET /projects/{id}/metrics` - Diligence scores
-- `GET /projects/{id}/team_questions` - Team Q&A
-- `POST /projects/{id}/ask` - AI Q&A
+---
 
 ## Environment Variables
 
-Copy `.env.template` to `.env`:
+Copy `.env.template` to `.env`. Everything has sensible defaults — you don't need to change anything to get started.
 
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `SECRET_KEY` | auto-generated | JWT signing key. Set a fixed value if you want sessions to survive server restarts. |
+| `LLM_PROVIDER` | `local` | `local` uses Ollama. `huggingface` uses HuggingFace Inference API. |
+| `LLM_MODEL` | `llama3.2` | Ollama model name. Any model you've pulled via `ollama pull` works. |
+| `HUGGINGFACE_API_TOKEN` | — | Only required if `LLM_PROVIDER=huggingface`. |
+| `EMBEDDING_MODEL` | `BAAI/bge-base-en-v1.5` | Sentence-Transformers model used for vector search. |
+
+---
+
+## Troubleshooting
+
+**`ollama: command not found`**
+Install Ollama from [ollama.com](https://ollama.com) and make sure it's in your PATH.
+
+**`Connection refused` on the backend**
+Make sure `uvicorn` is running (`uvicorn app.api.main:app --reload`) and Ollama is running (`ollama serve`) in separate terminals.
+
+**PDF processing stays "pending" or "failed"**
+Check the terminal running `uvicorn` for error output. Common causes:
+- Ollama isn't running — start it with `ollama serve`
+- The model wasn't pulled — run `ollama pull llama3.2`
+- Not enough RAM — try a smaller model like `ollama pull llama3.2:1b` and set `LLM_MODEL=llama3.2:1b` in `.env`
+
+**Port already in use**
+If port 8000 or 8080 is taken, run the backend on a different port:
 ```bash
-cp .env.template .env
+uvicorn app.api.main:app --reload --port 8001
+```
+Then update `frontend/.env` (create it if it doesn't exist):
+```
+VITE_API_BASE_URL=http://localhost:8001
 ```
 
-Required:
+---
 
-- `SUPABASE_URL` - Supabase project URL
-- `SUPABASE_SERVICE_ROLE_KEY` - Supabase service key
-- `AWS_ACCESS_KEY_ID` - AWS credentials
-- `AWS_SECRET_ACCESS_KEY` - AWS credentials
-- `AWS_REGION` - AWS region
-- `AWS_BUCKET_NAME` - S3 bucket name
-- `HUGGINGFACE_API_TOKEN` - HuggingFace token
+## Stack
 
-## Tech Stack
+- **Backend**: FastAPI + SQLAlchemy + SQLite
+- **Frontend**: React 18 + Vite + TypeScript + Tailwind CSS + shadcn/ui
+- **Auth**: Local JWT (PyJWT + bcrypt)
+- **Storage**: Local filesystem (`data/uploads/`)
+- **Vector Database**: ChromaDB (local, `data/chroma/`)
+- **LLM**: Ollama (default) or HuggingFace Inference API
+- **Embeddings**: Sentence-Transformers (`BAAI/bge-base-en-v1.5`)
+- **Document parsing**: Docling
 
-- **Backend**: FastAPI + Supabase + AWS S3
-- **Frontend**: React 18 + Vite + TypeScript + Tailwind + shadcn/ui
-- **Auth**: Supabase Auth
-- **Storage**: AWS S3
-- **Vector Database**: Pinecone (serverless)
-- **LLM**: HuggingFace Inference API / Ollama
+---
+
+## How it works
+
+```
+Upload PDF
+  │
+  ▼
+POST /projects/{id}/files
+  │
+  ├─ Save to data/uploads/
+  │
+  └─ Background task:
+       ├─ Docling: parse PDF → structured text + tables
+       ├─ Chunker: split into sections with hierarchy
+       ├─ Embedder: Sentence-Transformers → 768-dim vectors
+       ├─ ChromaDB: store vectors for semantic search
+       ├─ Ollama: extract molecule/clinical/risk insights
+       └─ SQLite: store ProjectInsight rows
+
+Analysis endpoints (e.g. GET /projects/{id}/molecule)
+  │
+  └─ Return cached ProjectInsight rows (fast)
+       └─ Fallback: on-demand RAG if not yet extracted
+```
+
+---
+
+## Running Tests
+
+```bash
+# Backend
+pytest tests/
+
+# Frontend
+cd frontend
+npm run test
+npm run lint
+```
+
+---
+
+## API Reference
+
+**Auth**
+- `POST /signup` — create account
+- `POST /login` — returns JWT
+- `POST /refresh` — refresh token
+
+**Projects**
+- `POST /projects` — create project
+- `GET /projects` — list projects
+- `GET /projects/{id}` — project + files
+- `DELETE /projects/{id}` — delete project
+
+**Files**
+- `POST /projects/{id}/files` — upload + start background processing
+- `GET /projects/{id}/files/{fid}/status` — poll processing status
+- `DELETE /projects/{id}/files/{fid}` — delete file
+
+**Analysis** *(available after processing completes)*
+- `GET /projects/{id}/molecule` — drug/molecule extraction
+- `GET /projects/{id}/clinical_highlights` — clinical trial data
+- `GET /projects/{id}/strategic_highlights` — business insights
+- `GET /projects/{id}/risks` — risk analysis
+- `GET /projects/{id}/key_findings` — key findings
+- `GET /projects/{id}/assets` — all categories grouped
+- `POST /projects/{id}/ask` — AI Q&A

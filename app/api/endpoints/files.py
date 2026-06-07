@@ -1,64 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
-from app.core.security import supabase
 from app.db.schema import Chunk
-from app.models.pinecone_client import PineconeClient
+from app.models.chroma_client import get_chroma_client
 from app.schemas import SearchRequest
-from app.services.s3_service import delete_file as s3_delete
-from app.services.s3_service import upload_file as s3_upload
 
 router = APIRouter()
-
-
-# ── Legacy file endpoints ──────────────────────────────────────────────────
-
-
-@router.post("/upload")
-async def upload_file(file: UploadFile, user=Depends(get_current_user)):
-    """Upload a document to S3 and track in Supabase."""
-    file_content = await file.read()
-    s3_key = f"{user.id}/{file.filename}"
-
-    s3_upload(s3_key, file_content)
-
-    supabase.table("files").insert(
-        {
-            "user_id": user.id,
-            "filename": file.filename,
-            "s3_key": s3_key,
-        }
-    ).execute()
-
-    return {"filename": file.filename, "status": "uploaded", "s3_key": s3_key}
-
-
-@router.get("/files")
-async def list_files(user=Depends(get_current_user)):
-    """List all files for the current user."""
-    response = supabase.table("files").select("*").eq("user_id", user.id).execute()
-    return {"files": response.data}
-
-
-@router.delete("/files/{s3_key:path}")
-async def delete_file(s3_key: str, user=Depends(get_current_user)):
-    """Delete a file from S3 and remove it from Supabase."""
-    record = (
-        supabase.table("files")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("s3_key", s3_key)
-        .execute()
-    )
-
-    if not record.data:
-        raise HTTPException(status_code=404, detail="File not found")
-
-    s3_delete(s3_key)
-    supabase.table("files").delete().eq("user_id", user.id).eq("s3_key", s3_key).execute()
-
-    return {"status": "deleted", "s3_key": s3_key}
 
 
 # ── Vector / chunk endpoints ───────────────────────────────────────────────
@@ -68,14 +16,14 @@ async def delete_file(s3_key: str, user=Depends(get_current_user)):
 async def vector_search(request: SearchRequest, user=Depends(get_current_user)):
     """Semantic search across document chunks using vector similarity.
 
-    Note: This is a legacy endpoint that searches across all projects.
-    For project-scoped search, use the project-specific RAG endpoints.
+    Note: searches across all projects. For project-scoped search use the
+    project-specific RAG endpoints.
     """
     try:
         from app.extraction.vectorizer import get_vectorizer
 
         vectorizer = get_vectorizer()
-        chroma_client = PineconeClient()
+        chroma_client = get_chroma_client()
 
         where_filter = {"chunk_type": request.chunk_type} if request.chunk_type else None
 
@@ -181,7 +129,7 @@ async def get_vector_stats(
 ):
     """Vector database statistics (across all namespaces)."""
     try:
-        chroma_client = PineconeClient()
+        chroma_client = get_chroma_client()
 
         total_chunks = db.query(Chunk).count()
         text_chunks = db.query(Chunk).filter(Chunk.chunk_type == "text").count()

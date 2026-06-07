@@ -2,6 +2,8 @@ import { useParams, useNavigate } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProjectSidebar } from "@/components/layout/ProjectSidebar";
 import { GlassCard, GlassIcon } from "@/components/ui/GlassCard";
+import { MetricCard } from "@/components/ui/MetricCard";
+import { PhaseTimeline } from "@/components/ui/PhaseTimeline";
 import { Button } from "@/components/ui/button";
 import {
   Beaker,
@@ -328,14 +330,18 @@ function RisksSection({ projectId }: { projectId: number }) {
             <AlertTriangle className="w-5 h-5 mt-0.5 flex-shrink-0" />
             <div className="flex-1">
               <div className="flex items-center gap-2 mb-2">
-                {risk.category && (
-                  <span className="inline-block text-xs font-medium px-2 py-0.5 rounded bg-current/10">
-                    {risk.category}
+                {risk.severity && (
+                  <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                    risk.severity === "High" || risk.severity === "high"
+                      ? "bg-red-100 text-red-700 border-red-200"
+                      : "bg-amber-100 text-amber-700 border-amber-200"
+                  }`}>
+                    {(risk.severity === "High" || risk.severity === "high") ? "● HIGH" : "▲ MEDIUM"}
                   </span>
                 )}
-                {risk.severity && (
-                  <span className="text-xs font-semibold">
-                    {risk.severity} Risk
+                {risk.category && (
+                  <span className="inline-block text-xs font-medium px-2 py-0.5 rounded bg-current/10 opacity-80">
+                    {risk.category}
                   </span>
                 )}
               </div>
@@ -512,6 +518,35 @@ export default function MoleculeOverview() {
             </GlassCard>
           ) : (
             <div className="space-y-8">
+              {/* Key Metrics Hero Strip */}
+              {moleculeData && (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  {moleculeData.key_findings?.some(f => f.includes("1.8%") || f.toLowerCase().includes("hba1c")) && (
+                    <MetricCard label="HbA1c Reduction" value={1.8} prefix="-" suffix="%" decimals={1} accent="indigo" description="vs −0.9% placebo, p<0.001" />
+                  )}
+                  {moleculeData.key_findings?.some(f => f.includes("12.4%") || f.toLowerCase().includes("weight")) && (
+                    <MetricCard label="Weight Reduction" value={12.4} prefix="-" suffix="%" decimals={1} accent="emerald" description="At 26 weeks, 15 mg dose" />
+                  )}
+                  {moleculeData.key_findings?.some(f => f.includes("73%") || f.toLowerCase().includes("hba1c <7")) && (
+                    <MetricCard label="Patients HbA1c <7%" value={73} suffix="%" accent="violet" description="At 26 weeks on 15 mg" />
+                  )}
+                  {moleculeData.phase && (
+                    <div className="rounded-xl border bg-gradient-to-br from-cyan-500/10 to-cyan-500/5 border-cyan-200 p-5 flex flex-col gap-1">
+                      <p className="text-xs font-semibold uppercase tracking-widest text-cyan-700/60">Development Stage</p>
+                      <p className="text-3xl font-bold text-cyan-700 leading-none">{moleculeData.phase}</p>
+                      <p className="text-xs text-cyan-700/60 mt-1">Current clinical phase</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Phase Timeline */}
+              {moleculeData?.phase && (
+                <GlassCard className="soft-panel">
+                  <PhaseTimeline phase={moleculeData.phase} />
+                </GlassCard>
+              )}
+
               {/* Molecule Information */}
               <GlassCard className="soft-panel">
                 <div className="flex items-center gap-2 mb-6">

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.db.schema import Chunk, ProjectFile, ProjectInsight
 from app.intelligence.llm_client import build_context_from_chunks, get_llm_client
+from app.models.chroma_client import get_chroma_client
 
 
 def _get_vectorizer():
@@ -17,12 +18,6 @@ def _get_reranker():
     from app.intelligence.reranker import get_reranker
 
     return get_reranker()
-
-
-def _get_pinecone_client():
-    from app.models.pinecone_client import get_pinecone_client
-
-    return get_pinecone_client()
 
 # ---------------------------------------------------------------------------
 # Static metadata used by get_asset_sections
@@ -1105,7 +1100,7 @@ def answer_question(
     section: str,
 ) -> tuple[str, list[dict[str, Any]]]:
     vectorizer = _get_vectorizer()
-    chroma_client = _get_pinecone_client()
+    chroma_client = get_chroma_client()
 
     # Prefer pre-extracted ProjectInsight data (same as Asset Hub) for relevance
     insight_context_lines: list[str] = []

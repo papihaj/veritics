@@ -20,6 +20,17 @@ from app.core.config import DB_PATH
 Base = declarative_base()
 
 
+class User(Base):
+    """Local user account for authentication."""
+
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    email = Column(String(255), nullable=False, unique=True, index=True)
+    hashed_password = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class Project(Base):
     """A diligence project containing multiple documents for analysis."""
 

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { authApi, getToken, removeToken } from '@/lib/api';
+import { API_BASE_URL, authApi, getToken, removeToken, setToken } from '@/lib/api';
 
 interface User {
   email: string;
@@ -10,6 +10,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
+  demoLogin: () => Promise<void>;
   signup: (email: string, password: string) => Promise<void>;
   logout: () => void;
 }
@@ -20,18 +21,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Check for existing token on mount
   useEffect(() => {
     const token = getToken();
     if (token) {
-      // For now, we just check if token exists
-      // In production, you'd validate the token with the backend
       const storedEmail = localStorage.getItem('user_email');
-      if (storedEmail) {
-        setUser({ email: storedEmail });
-      }
+      if (storedEmail) setUser({ email: storedEmail });
+      setIsLoading(false);
+    } else {
+      // Auto-login with the shared demo account
+      fetch(`${API_BASE_URL}/demo-login`)
+        .then(r => r.json())
+        .then(data => {
+          if (data.access_token) {
+            setToken(data.access_token);
+            localStorage.setItem('user_email', 'demo@veritics.app');
+            setUser({ email: 'demo@veritics.app' });
+          }
+        })
+        .catch(() => {/* backend not ready yet — user will see login page */})
+        .finally(() => setIsLoading(false));
     }
-    setIsLoading(false);
   }, []);
 
   const login = async (email: string, password: string) => {
@@ -39,6 +48,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (response.access_token) {
       localStorage.setItem('user_email', email);
       setUser({ email });
+    }
+  };
+
+  const demoLogin = async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetch(`${API_BASE_URL}/demo-login`, { signal: controller.signal });
+      if (!response.ok) throw new Error("Demo login failed");
+      const data = await response.json();
+      if (data.access_token) {
+        setToken(data.access_token);
+        localStorage.setItem('user_email', 'demo@veritics.app');
+        setUser({ email: 'demo@veritics.app' });
+      }
+    } finally {
+      clearTimeout(timeout);
     }
   };
 
@@ -61,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: !!user,
         isLoading,
         login,
+        demoLogin,
         signup,
         logout,
       }}
