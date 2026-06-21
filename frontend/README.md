@@ -64,20 +64,6 @@ This project is built with:
 
 Simply open [Lovable](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and click on Share -> Publish.
 
-### Deploy on Vercel (recommended for this frontend)
-
-- Framework preset: `Vite`
-- Root directory: `frontend`
-- Build command: `npm run build`
-- Output directory: `dist`
-
-Set this environment variable in Vercel:
-
-- `VITE_API_BASE_URL=https://your-backend-service.onrender.com`
-
-Optional fallback: this repo includes `frontend/vercel.json` with a `/api/*` rewrite.
-If you use rewrites, replace the placeholder backend URL in that file.
-
 ## Can I connect a custom domain to my Lovable project?
 
 Yes, you can!
