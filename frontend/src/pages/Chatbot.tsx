@@ -248,7 +248,7 @@ export default function Chatbot() {
   }
 
   return (
-    <AppLayout projectName={project?.name}>
+    <AppLayout projectName={project?.name} projectId={numericProjectId}>
       <PDFViewer
         isOpen={pdfViewerOpen}
         onClose={() => {

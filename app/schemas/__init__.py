@@ -56,6 +56,7 @@ class SearchRequest(BaseModel):
     query: str
     n_results: int = 10
     chunk_type: str | None = None
+    project_id: str | None = None
 
 
 class ChunkResponse(BaseModel):
