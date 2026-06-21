@@ -12,7 +12,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: docdrift/docdrift@v1
+      - uses: papihaj/doc-drift@v1
         with:
           ollama-api-key: ${{ secrets.OLLAMA_API_KEY }}
           confluence-url: https://papiha.atlassian.net/wiki
