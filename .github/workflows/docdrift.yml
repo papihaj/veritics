@@ -1,0 +1,21 @@
+name: DocDrift
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  docdrift:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docdrift/docdrift@v1
+        with:
+          ollama-api-key: ${{ secrets.OLLAMA_API_KEY }}
+          confluence-url: https://papiha.atlassian.net/wiki
+          confluence-email: papihashopping@gmail.com
+          confluence-api-token: ${{ secrets.CONFLUENCE_API_TOKEN }}
+          confluence-space-key: ~veritics
