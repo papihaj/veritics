@@ -470,7 +470,7 @@ export default function MoleculeOverview() {
     risks.length > 0;
 
   return (
-    <AppLayout projectName={project.name}>
+    <AppLayout projectName={project.name} projectId={numericProjectId}>
       <div className="flex gap-8">
         {/* Left Navigation */}
         <ProjectSidebar />

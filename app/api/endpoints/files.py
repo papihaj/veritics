@@ -25,7 +25,13 @@ async def vector_search(request: SearchRequest, user=Depends(get_current_user)):
         vectorizer = get_vectorizer()
         chroma_client = get_chroma_client()
 
-        where_filter = {"chunk_type": request.chunk_type} if request.chunk_type else None
+        where_filter: dict | None = None
+        if request.chunk_type and request.project_id:
+            where_filter = {"$and": [{"chunk_type": request.chunk_type}, {"project_id": request.project_id}]}
+        elif request.chunk_type:
+            where_filter = {"chunk_type": request.chunk_type}
+        elif request.project_id:
+            where_filter = {"project_id": request.project_id}
 
         results = chroma_client.search_by_text(
             query_text=request.query,

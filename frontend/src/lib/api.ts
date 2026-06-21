@@ -175,6 +175,21 @@ export interface DeleteResponse {
   s3_key: string;
 }
 
+export interface SearchResult {
+  chunk_id: string;
+  content: string;
+  metadata: {
+    project_id?: string;
+    document_id?: string;
+    chunk_type?: string;
+    section_heading?: string;
+    source?: string;
+    start_page?: string;
+    [key: string]: string | undefined;
+  };
+  similarity_distance: number;
+}
+
 // Auth API
 export const authApi = {
   async login(data: LoginRequest): Promise<LoginResponse> {
@@ -232,6 +247,20 @@ export const filesApi = {
   async delete(s3Key: string): Promise<DeleteResponse> {
     const response = await fetchWithAuth(`/files/${encodeURIComponent(s3Key)}`, {
       method: 'DELETE',
+    });
+    return response.json();
+  },
+
+  async searchVectors(
+    query: string,
+    options?: { nResults?: number; projectId?: number }
+  ): Promise<{ query: string; results_count: number; results: SearchResult[] }> {
+    const body: Record<string, unknown> = { query, n_results: options?.nResults ?? 6 };
+    if (options?.projectId) body.project_id = String(options.projectId);
+    const response = await fetchWithAuth('/search/vectors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
     });
     return response.json();
   },

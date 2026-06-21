@@ -904,7 +904,7 @@ export default function AssetHub() {
   const hasNoData = !project.files || project.files.length === 0;
 
   return (
-    <AppLayout projectName={project.name}>
+    <AppLayout projectName={project.name} projectId={numericProjectId}>
       {/* PDF Viewer Modal */}
       <PDFViewer
         isOpen={pdfViewerOpen}

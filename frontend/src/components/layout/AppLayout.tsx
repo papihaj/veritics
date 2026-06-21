@@ -5,15 +5,17 @@ import { useNavigate } from "react-router-dom";
 interface AppLayoutProps {
   children: ReactNode;
   projectName?: string;
+  projectId?: number;
 }
 
-export function AppLayout({ children, projectName }: AppLayoutProps) {
+export function AppLayout({ children, projectName, projectId }: AppLayoutProps) {
   const navigate = useNavigate();
 
   return (
     <div className="min-h-screen bg-vignette">
       <TopBar
         projectName={projectName}
+        projectId={projectId}
         onProjectsClick={() => navigate("/")}
       />
       <main className="pt-16 min-h-screen">

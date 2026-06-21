@@ -402,7 +402,7 @@ export default function DecisionSupport() {
   const hasData = ds && ds.status === "ready";
 
   return (
-    <AppLayout projectName={project.name}>
+    <AppLayout projectName={project.name} projectId={numericProjectId}>
       <div className="flex gap-8">
         <ProjectSidebar />
 
