@@ -1,10 +1,9 @@
 import { useParams, useNavigate } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProjectSidebar } from "@/components/layout/ProjectSidebar";
-import { MetricCard } from "@/components/ui/MetricCard";
 import { Button } from "@/components/ui/button";
 import { Upload, Loader2, CheckCircle2, AlertTriangle, Star, Shield, TrendingUp } from "lucide-react";
-import { AssetSection, Risk } from "@/lib/api";
+import { AssetItem, AssetSection, Risk } from "@/lib/api";
 import {
   useProject,
   useMoleculeData,
@@ -173,13 +172,8 @@ export default function DiligenceOverview() {
   const hasFiles = (project.files?.length ?? 0) > 0;
   const signals = deriveSignals(assets as AssetSection[], risks as Risk[], hasFiles);
 
-  // Extract numeric metrics from molecule key_findings
   const kf = moleculeData?.key_findings ?? [];
-  const hba1cMatch = kf.find((f) => f.includes("1.8%") || f.toLowerCase().includes("hba1c"));
-  const weightMatch = kf.find((f) => f.includes("12.4%") || f.toLowerCase().includes("weight"));
-  const patientMatch = kf.find((f) => f.includes("73%"));
-
-  const showMetrics = hasFiles && moleculeData;
+  const showKeyFindings = hasFiles && kf.length > 0;
 
   return (
     <AppLayout projectName={project.name}>
@@ -212,19 +206,31 @@ export default function DiligenceOverview() {
             </div>
           ) : (
             <>
-              {/* Metric Cards */}
-              {showMetrics && (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  {hba1cMatch && (
-                    <MetricCard label="HbA1c Reduction" value={1.8} prefix="-" suffix="%" decimals={1} accent="indigo" description="vs −0.9% placebo" />
-                  )}
-                  {weightMatch && (
-                    <MetricCard label="Weight Reduction" value={12.4} prefix="-" suffix="%" decimals={1} accent="emerald" description="At 26 weeks, 15 mg" />
-                  )}
-                  {patientMatch && (
-                    <MetricCard label="Patients HbA1c <7%" value={73} suffix="%" accent="violet" description="On 15 mg at 26 weeks" />
-                  )}
-                  <MetricCard label="Market Opportunity" value={42} prefix="$" suffix="B" accent="cyan" description="Projected GLP-1 market by 2030" />
+              {/* Key Findings */}
+              {showKeyFindings && (
+                <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+                  <div className="px-6 py-4 border-b border-gray-100 flex items-center gap-2">
+                    <TrendingUp className="w-5 h-5 text-indigo-500" />
+                    <h2 className="font-semibold text-gray-900">Key Findings</h2>
+                    {moleculeData?.name && (
+                      <span className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                        {moleculeData.name}
+                      </span>
+                    )}
+                    {moleculeData?.phase && (
+                      <span className="text-xs bg-slate-50 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full">
+                        {moleculeData.phase}
+                      </span>
+                    )}
+                  </div>
+                  <ul className="divide-y divide-gray-50">
+                    {kf.slice(0, 4).map((finding, i) => (
+                      <li key={i} className="px-6 py-3 text-sm text-gray-700 flex items-start gap-3">
+                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
+                        {finding}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
