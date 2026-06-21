@@ -10,10 +10,10 @@ Veritics is an AI-powered biotech diligence platform for document analysis and e
 
 - **Backend**: FastAPI + SQLAlchemy + SQLite
 - **Frontend**: React 18 + Vite + TypeScript + Tailwind CSS + shadcn/ui
-- **Auth**: Supabase
-- **Storage**: AWS S3
-- **Vector Database**: Pinecone (serverless)
-- **LLM**: Hugging Face Inference API (with local processing option)
+- **Auth**: Local JWT (PyJWT) — no external auth service
+- **Storage**: Local filesystem (`data/uploads/`) — no cloud storage
+- **Vector Database**: ChromaDB (local persistent) — `models/chroma_client.py`
+- **LLM**: Ollama (local, default) or Hugging Face Inference API
 
 ## Commands
 
@@ -59,10 +59,10 @@ app/                            # FastAPI backend
 │       ├── projects.py         # Project CRUD, file upload/status/delete, RAG analysis routes
 │       └── files.py            # Legacy upload/list, vector search, chunk retrieval
 ├── core/
-│   ├── config.py               # All env config: paths, AWS, Supabase, LLM, embeddings, Pinecone
-│   └── security.py             # Supabase client singleton, HTTPBearer scheme, get_current_user
+│   ├── config.py               # All env config: paths, upload dir, LLM, embeddings, ChromaDB
+│   └── security.py             # Local JWT auth: create_access_token, HTTPBearer, get_current_user
 ├── services/                   # Business logic – no FastAPI imports
-│   ├── s3_service.py           # Boto3 upload / delete wrappers
+│   ├── s3_service.py           # Local file upload / delete / stream (replaces S3 in local stack)
 │   ├── project_service.py      # Project & ProjectFile DB operations
 │   └── rag_service.py          # Vector search + LLM extraction (molecule, risks, clinical, etc.)
 ├── schemas/                    # Pydantic request/response models
@@ -80,10 +80,9 @@ app/                            # FastAPI backend
 ├── intelligence/
 │   └── llm_client.py           # BaseLLMClient ABC, OllamaClient, HuggingFaceClient, RAG prompts
 ├── models/
-│   ├── chroma_client.py        # ChromaDB client (legacy, deprecated)
-│   └── pinecone_client.py      # Pinecone vector database client with namespace support
+│   └── chroma_client.py        # ChromaDB client — the active vector store (local persistent)
 └── scripts/
-    └── ingest_chunks.py        # CLI script: load JSON chunks → vectorize → store in Pinecone
+    └── ingest_chunks.py        # CLI script: load JSON chunks → vectorize → store in ChromaDB
 
 frontend/src/
 ├── components/
@@ -95,18 +94,18 @@ frontend/src/
 └── lib/api.ts                  # API client wrapper
 
 data/
-├── uploads/                    # Document storage (gitignored)
-├── chroma/                     # ChromaDB vector store (legacy, deprecated)
+├── uploads/                    # Document storage — local filesystem (gitignored)
+├── chroma/                     # ChromaDB vector store — active (gitignored)
 └── diligence.db                # SQLite database (gitignored)
 ```
 
 ### Key Patterns
 
 - **Layered backend**: `endpoints/ → services/ → db/schema`. Endpoint handlers are thin; business logic lives in `services/`. Services own their own DB sessions and do not import FastAPI.
-- **Config centralised**: Everything reads from `app/core/config.py`. `.env` is loaded once at import time. AWS, Supabase, LLM, embedding, and Pinecone settings all live here.
-- **Auth flow**: `core/security.py` holds the Supabase client and the `get_current_user` dependency. Endpoints declare `Depends(get_current_user)`; no endpoint touches Supabase directly.
-- **RAG pattern**: `rag_service.py` runs multiple semantic queries via Pinecone, deduplicates, reranks via cross-encoder (`intelligence/reranker.py`), builds a structured LLM context string (text chunks then tables), calls the LLM, and returns structured data. Endpoints that have pre-extracted `ProjectInsight` rows return those first; the RAG path is a fallback for older projects.
-- **Namespace isolation**: Pinecone uses per-project namespaces (`project_{project_id}`) for data isolation and efficient deletion. All vector operations include namespace parameter.
+- **Config centralised**: Everything reads from `app/core/config.py`. `.env` is loaded once at import time. LLM, embedding, and ChromaDB settings all live here.
+- **Auth flow**: `core/security.py` issues and validates local JWTs (PyJWT, HS256). `SECRET_KEY` from `.env` is the signing secret. Endpoints declare `Depends(get_current_user)`; tokens expire after 7 days.
+- **RAG pattern**: `rag_service.py` runs multiple semantic queries via ChromaDB, deduplicates, reranks via cross-encoder (`intelligence/reranker.py`), builds a structured LLM context string (text chunks then tables), calls the LLM, and returns structured data. Endpoints that have pre-extracted `ProjectInsight` rows return those first; the RAG path is a fallback.
+- **Vector isolation**: ChromaDB uses a single shared collection; project isolation is enforced via `where={"project_id": str(project_id)}` metadata filter on every search. The `namespace` parameter accepted by `chroma_client` methods is interface-compatible with Pinecone but is not used for routing in ChromaDB — do not rely on it for isolation.
 - **Background processing**: File uploads trigger `process_document_async` (via FastAPI `BackgroundTasks`), which runs the full extraction pipeline defined in `extraction/pipeline.py`.
 - **Frontend routing**: Protected routes wrap authenticated pages via `ProtectedRoute` component
 - **State management**: React Context for auth + TanStack Query for server state
@@ -121,7 +120,7 @@ data/
 
 **Legacy files** (`endpoints/files.py`)
 
-- `POST /upload` - Upload document to S3, track in Supabase
+- `POST /upload` - Upload document to local storage
 - `GET /files` - List current user's files
 
 **Projects – CRUD** (`endpoints/projects.py`)
@@ -134,7 +133,7 @@ data/
 
 - `POST /projects/{id}/files` - Upload file to project, starts background processing
 - `GET /projects/{id}/files/{file_id}/status` - Poll processing status (includes chunk count when done)
-- `DELETE /projects/{id}/files/{file_id}` - Delete file from S3, Pinecone namespace, and SQLite
+- `DELETE /projects/{id}/files/{file_id}` - Delete file from local storage, ChromaDB, and SQLite
 
 **Projects – analysis (RAG-backed)**
 
@@ -148,16 +147,15 @@ data/
 **Projects – stubs (TODO)**
 
 - `GET /projects/{id}/market_potential`
-- `GET /projects/{id}/metrics`
+- `GET /projects/{id}/metrics` — orphaned stub, not called by frontend (frontend uses `/decision_metrics`)
 - `GET /projects/{id}/team_questions`
-- `POST /projects/{id}/ask`
 
 **Vector / chunk inspection** (`endpoints/files.py` - legacy endpoints)
 
 - `POST /search/vectors` - Semantic search across all namespaces with optional chunk-type filter
 - `GET /chunks` - Paginated chunk listing with optional type filter
 - `GET /chunks/{chunk_id}` - Single chunk detail
-- `GET /vector-stats` - Chunk counts by type + Pinecone vector count
+- `GET /vector-stats` - Chunk counts by type + ChromaDB vector count
 
 **Health**
 
@@ -171,10 +169,9 @@ All models defined in `db/schema.py`, backed by SQLite (`data/diligence.db`):
 - **Project**: id, user_id, name, description, created_at, updated_at
 - **ProjectFile**: id, project_id (FK→projects), document_id (FK→documents), filename, s3_key, status (pending/processing/completed/failed), error_message, uploaded_at, processed_at
 - **Document**: id, filename, filepath, doc_type, category, upload_time, page_count, status
-- **Chunk**: id, document_id (FK→documents), project_id (FK→projects), chunk_index, chunk_type (text/table/key_finding), content, chunk_metadata (JSON), is_key_finding, chroma_id (Pinecone vector ID), embedding_model, created_at
+- **Chunk**: id, document_id (FK→documents), project_id (FK→projects), chunk_index, chunk_type (text/table/key_finding), content, chunk_metadata (JSON), is_key_finding, chroma_id (ChromaDB vector ID), embedding_model, created_at
 - **ProjectInsight**: id, project_id (FK→projects), category (clinical/regulatory/manufacturing/ip/commercial/strategic/risk/molecule), insight_type, title, content, importance (high/medium/low), extra_data (JSON), created_at, updated_at
-- **Extraction**: id, document*id, section, data (JSON), citations (JSON), extracted_at *(legacy)\_
-- **Supabase `files` table** (remote): user_id, filename, s3_key
+- **Extraction**: id, document_id, section, data (JSON), citations (JSON), extracted_at *(legacy)*
 
 ## Environment Variables
 
@@ -182,41 +179,34 @@ Copy `.env.template` to `.env`. All variables are read centrally in `app/core/co
 
 **Auth**
 
-- `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
-
-**S3 storage**
-
-- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_BUCKET_NAME`
+- `SECRET_KEY` - JWT signing secret (required; generate with `openssl rand -hex 32`)
 
 **LLM**
 
-- `HUGGINGFACE_API_TOKEN` - HuggingFace Inference API token
 - `LLM_PROVIDER` - `local` (Ollama) or `huggingface` (default: `local`)
 - `LLM_MODEL` - Model name for Ollama (default: `llama3.1`)
+- `HUGGINGFACE_API_TOKEN` - Required only when `LLM_PROVIDER=huggingface`
 
 **Embeddings**
 
 - `EMBEDDING_PROVIDER` - `huggingface` (default), `openai`, or `local`
 - `EMBEDDING_MODEL` - Sentence-Transformers model (default: `BAAI/bge-base-en-v1.5`)
 
-**Pinecone**
+**Storage (local)**
 
-- `PINECONE_API_KEY` - Pinecone API key (required)
-- `PINECONE_INDEX_NAME` - Index name (default: `pharma-chunks`)
-- `PINECONE_CLOUD` - Cloud provider: `aws`, `gcp`, or `azure` (default: `aws`)
-- `PINECONE_REGION` - Serverless region (default: `us-east-1`)
+- `UPLOAD_DIR` - Local path for uploaded documents (default: `data/uploads`)
+- `CHROMA_DIR` - Local path for ChromaDB persistence (default: `data/chroma`)
 
 ## Development Notes
 
 - Frontend dev server proxies `/api` to FastAPI at localhost:8000
 - CORS configured for localhost:8080 and localhost:5173
 - Path alias: `@/*` maps to `frontend/src/*`
-- **Pinecone setup**: Create serverless index with dimensions=768, metric='cosine' before running. See `.env.template` for required configuration.
-- **Namespace strategy**: Each project gets its own Pinecone namespace (`project_{project_id}`) for isolation and efficient cleanup
-- `extraction/pipeline.py` manages its own S3 client for background document processing — it is independent of `services/s3_service.py` which serves the API layer
+- **No cloud dependencies**: the entire stack runs locally — no AWS, Supabase, or Pinecone accounts needed
+- **ChromaDB isolation**: all projects share one ChromaDB collection; per-project isolation is via `where={"project_id": str(project_id)}` on every query. The `namespace` param in client methods is a no-op in ChromaDB (kept for interface compatibility only).
+- `extraction/pipeline.py` uses `services/s3_service.py` for file I/O (local filesystem); the same service is used by the API layer
 - `intelligence/llm_client.py` exports both the LLM client factory (`get_llm_client`) and all extraction prompt templates; `rag_service.py` and `pipeline.py` both import from here
 - `ProjectInsight` rows are written during background processing; the analysis endpoints return them directly when available and fall back to on-demand RAG extraction otherwise
-- **Legacy ChromaDB support**: `chroma_client.py` remains for backward compatibility but is deprecated. All new code uses `pinecone_client.py`.
 
 ## gstack
 
@@ -233,12 +223,8 @@ Available skills:
 
 ## Incident Postmortems
 
-### 2026-03-12: "Vectorization failed" on PDF upload
+### 2026-03-12: "Vectorization failed" on PDF upload *(historical — Pinecone era, stack since migrated)*
 
-**Root cause**: `.env` used lowercase `pinecone_api_key` but `config.py` reads `PINECONE_API_KEY` (uppercase). `os.getenv()` is case-sensitive, so the API key was always `None`, causing `PineconeClient.__init__` to immediately raise `ValueError: PINECONE_API_KEY is required.`
+**Root cause**: `.env` used lowercase `pinecone_api_key` but `config.py` reads `PINECONE_API_KEY` (uppercase). `os.getenv()` is case-sensitive.
 
-**Secondary blocker (would have surfaced after fixing #1)**: `.env` had `EMBEDDING_MODEL=all-MiniLM-L6-v2` (produces 384-dim vectors) while the Pinecone index was created with 768 dimensions. This would cause every upsert to fail with a dimension mismatch.
-
-**Fix**: Updated `.env` — `pinecone_api_key` → `PINECONE_API_KEY`, `all-MiniLM-L6-v2` → `BAAI/bge-base-en-v1.5`.
-
-**Watch out for**: All env vars in `.env` must exactly match the uppercase names in `config.py`. The embedding model set in `EMBEDDING_MODEL` must match the dimensionality of the Pinecone index (currently 768 = `BAAI/bge-base-en-v1.5`). Switching models requires recreating the index.
+**Watch out for (still applies to ChromaDB stack)**: All env vars in `.env` must exactly match the uppercase names in `config.py`. The `EMBEDDING_MODEL` must stay consistent — ChromaDB stores vectors at a fixed dimensionality; switching models requires wiping `data/chroma/` and re-ingesting all documents.
